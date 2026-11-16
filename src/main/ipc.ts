@@ -1,17 +1,14 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { getSettings, setSettings } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
 import {
-  applyAlwaysOnTop,
   clampOpacity,
-  closeWindow,
   destroyAll,
   findKind,
   focusWindow,
   getWindow,
   hideAll,
   openWindow,
-  restoreFocus,
   showAll,
   toggleBoss
 } from './windows'
@@ -23,21 +20,15 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => setSettings(patch))
 
   ipcMain.handle(IPC.windowOpen, (_event, kind: WindowKind) => openWindow(kind))
-  ipcMain.handle(IPC.windowClose, (_event, kind: WindowKind) => closeWindow(kind))
   ipcMain.handle(IPC.windowFocus, (_event, kind: WindowKind) => focusWindow(kind))
   ipcMain.handle(IPC.hideAll, () => hideAll())
   ipcMain.handle(IPC.showAll, () => showAll())
   ipcMain.handle(IPC.toggleBoss, () => toggleBoss())
   ipcMain.handle(IPC.destroyAll, () => destroyAll())
-  ipcMain.handle(IPC.restoreFocus, () => restoreFocus())
 
   ipcMain.handle(IPC.setOpacity, (event, value: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed()) withHookSuspended(() => win.setOpacity(clampOpacity(value)))
-  })
-  ipcMain.handle(IPC.setAlwaysOnTop, (_event, value: boolean) => {
-    setSettings({ alwaysOnTop: value })
-    applyAlwaysOnTop(value)
   })
   ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close' | 'minimize') => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -91,12 +82,6 @@ export function registerIpc(): void {
     withHookSuspended(() => {
       win.setPosition(bounds.x + Math.round(dx), bounds.y + Math.round(dy))
     })
-  })
-  ipcMain.handle(IPC.setAutoLaunch, (_event, value: boolean) => {
-    setSettings({ autoLaunch: value })
-  })
-  ipcMain.handle(IPC.openExternal, (_event, url: string) => {
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log
   ipcMain.on(IPC.debugLog, (_event, message: unknown) => logTrace(String(message)))

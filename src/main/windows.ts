@@ -110,7 +110,7 @@ export function allWindows(): BrowserWindow[] {
   return [...windows.values()].filter((win) => !win.isDestroyed())
 }
 
-export function broadcast(channel: string, payload: unknown): void {
+function broadcast(channel: string, payload: unknown): void {
   for (const win of allWindows()) win.webContents.send(channel, payload)
 }
 
@@ -619,7 +619,7 @@ export function destroyAll(): void {
   bossHidden = false
 }
 
-export function applyOpacity(): void {
+function applyOpacity(): void {
   withHookSuspended(() => {
     const value = clampOpacity(getSettings().opacity)
     for (const kind of VIEW_WINDOWS) {

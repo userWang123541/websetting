@@ -11,7 +11,7 @@ export const settings = reactive<AppSettings>({
 export const appInfo = reactive<AppInfo>({ version: '', platform: '', electron: '', chrome: '' })
 export const status = reactive({ ready: false, message: '' })
 
-export function applySettings(next: AppSettings): void {
+function applySettings(next: AppSettings): void {
   Object.assign(settings, next)
 }
 

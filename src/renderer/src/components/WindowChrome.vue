@@ -19,7 +19,6 @@ function close(): void {
 <template>
   <div class="chrome drag">
     <span class="name">{{ name }}</span>
-    <slot name="center" />
     <span class="grow" />
     <div class="no-drag" style="display: flex; align-items: center; gap: 4px">
       <slot name="actions" />

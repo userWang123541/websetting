@@ -7,13 +7,11 @@ export interface ThiefApi {
   onCommand(cb: (command: WindowCommand) => void): () => void
 
   openWindow(kind: WindowKind): Promise<void>
-  closeWindow(kind: WindowKind): Promise<void>
   focusWindow(kind: WindowKind): Promise<void>
   hideAll(): Promise<void>
   showAll(): Promise<void>
   toggleBoss(): Promise<void>
   destroyAll(): Promise<void>
-  restoreFocus(): Promise<void>
 
   windowControl(action: 'hide' | 'close' | 'minimize'): Promise<void>
   resizeWindow(width: number, height: number): Promise<void>
@@ -23,8 +21,5 @@ export interface ThiefApi {
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   setOpacity(value: number): Promise<void>
-  setAlwaysOnTop(value: boolean): Promise<void>
-  setAutoLaunch(value: boolean): Promise<void>
-  openExternal(url: string): Promise<void>
   getAppInfo(): Promise<AppInfo>
 }

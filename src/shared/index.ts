@@ -1,6 +1,6 @@
 export type WindowKind = 'setting' | 'web'
 export type ViewKind = Exclude<WindowKind, 'setting'>
-export type WindowCommand = 'boss' | 'show' | 'reload' | 'toolbar' | 'focus-web'
+export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'focus-web'
 
 export interface WindowBounds {
   x: number
@@ -100,7 +100,6 @@ export const IPC = {
   settingsChanged: 'thief:settings-changed',
   command: 'thief:command',
   windowOpen: 'thief:window-open',
-  windowClose: 'thief:window-close',
   windowFocus: 'thief:window-focus',
   windowControl: 'thief:window-control',
   windowResize: 'thief:window-resize',
@@ -111,11 +110,7 @@ export const IPC = {
   showAll: 'thief:show-all',
   toggleBoss: 'thief:toggle-boss',
   destroyAll: 'thief:destroy-all',
-  restoreFocus: 'thief:restore-focus',
   setOpacity: 'thief:set-opacity',
-  setAlwaysOnTop: 'thief:set-always-on-top',
-  setAutoLaunch: 'thief:set-auto-launch',
-  openExternal: 'thief:open-external',
   appInfo: 'thief:app-info'
 } as const
 

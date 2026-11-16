@@ -17,13 +17,11 @@ const api: ThiefApi = {
   onCommand: (cb) => on<WindowCommand>(IPC.command, cb),
 
   openWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowOpen, kind),
-  closeWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowClose, kind),
   focusWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowFocus, kind),
   hideAll: () => ipcRenderer.invoke(IPC.hideAll),
   showAll: () => ipcRenderer.invoke(IPC.showAll),
   toggleBoss: () => ipcRenderer.invoke(IPC.toggleBoss),
   destroyAll: () => ipcRenderer.invoke(IPC.destroyAll),
-  restoreFocus: () => ipcRenderer.invoke(IPC.restoreFocus),
 
   windowControl: (action) => ipcRenderer.invoke(IPC.windowControl, action),
   resizeWindow: (width: number, height: number) =>
@@ -33,9 +31,6 @@ const api: ThiefApi = {
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
-  setAlwaysOnTop: (value) => ipcRenderer.invoke(IPC.setAlwaysOnTop, value),
-  setAutoLaunch: (value) => ipcRenderer.invoke(IPC.setAutoLaunch, value),
-  openExternal: (url) => ipcRenderer.invoke(IPC.openExternal, url),
   getAppInfo: () => ipcRenderer.invoke(IPC.appInfo)
 }
 

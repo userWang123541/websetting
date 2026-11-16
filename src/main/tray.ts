@@ -102,7 +102,7 @@ function buildMenu(): Menu {
   return menu
 }
 
-export function refreshMenu(): void {
+function refreshMenu(): void {
   if (tray && !tray.isDestroyed()) tray.setContextMenu(buildMenu())
 }
 
