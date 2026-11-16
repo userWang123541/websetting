@@ -1,0 +1,5 @@
+node_modules/
+.selftest-click/
+.selftest-profile/
+out/
+.workbuddy-ai/
