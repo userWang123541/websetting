@@ -1,10 +1,10 @@
-import { app, BrowserWindow, powerMonitor, screen, shell } from 'electron'
+import { app, BrowserWindow, powerMonitor, screen, shell, webContents } from 'electron'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
-import { DEFAULT_SETTINGS, IPC, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
+import { IPC, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
 import type { AppSettings, WindowBounds, WindowCommand, WindowKind } from '../shared'
 
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
@@ -52,7 +52,7 @@ export function setTrayMenuOpen(open: boolean): void {
  * 与窗口是否聚焦无关 —— 老板键显示窗口后即使没拿到焦点，下一次点击照样能隐藏。
  */
 export function handleOutsideClick(x: number, y: number): void {
-  const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
+  const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
   if (trace) {
     console.log('[click] 收到', { x, y, hideOnBlur: getSettings().hideOnBlur, bossHidden })
   }
@@ -270,11 +270,11 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
       if (win.isDestroyed()) return
       const bounds = win.getBounds()
       // 防自锁：退化到极小的窗口（误拖窗口边缘/把手）不保存，避免重启后
-      // 找不到内容。网页窗口允许保存小条形态（用户会把它当底部悬浮条用）。
+      // 找不到内容。网页设置窗口允许保存小条形态（用户会把它当底部悬浮条用）。
       const minW = kind === 'web' ? 80 : 320
       const minH = kind === 'web' ? 40 : 240
       if (bounds.width < minW || bounds.height < minH) {
-        if (process.env.WEBSETTING_CLICK_TRACE === '1') {
+        if (process.env.WEBPAGE_SETTING_CLICK_TRACE === '1') {
           console.log('[bounds] 尺寸过小不保存', kind, bounds.width, bounds.height)
         }
         return
@@ -355,7 +355,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
         win.show()
         if (isSetting) win.focus()
       })
-      console.log('[websetting] 窗口已就绪:', kind)
+      console.log('[webpage-setting] 窗口已就绪:', kind)
     }
   })
 
@@ -381,7 +381,17 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    if (/^https?:\/\//.test(url)) {
+      // 宿主层的 open 请求也尽量落进本窗口的 webview：所有新开标签页都由被控窗口接管
+      const guest = webContents
+        .getAllWebContents()
+        .find((c) => !c.isDestroyed() && c.getType() === 'webview' && c.hostWebContents === win.webContents)
+      if (guest) {
+        void guest.loadURL(url).catch(() => {})
+        return { action: 'deny' }
+      }
+      shell.openExternal(url)
+    }
     return { action: 'deny' }
   })
 
@@ -390,15 +400,6 @@ export function createWindow(kind: WindowKind): BrowserWindow {
 
 export function openWindow(kind: WindowKind): void {
   createWindow(kind)
-}
-
-export function closeWindow(kind: WindowKind): void {
-  const win = getWindow(kind)
-  if (!win) return
-  withHookSuspended(() => {
-    if (kind === 'setting' && !quitting) win.hide()
-    else win.close()
-  })
 }
 
 export function focusWindow(kind: WindowKind): void {
@@ -410,32 +411,25 @@ export function focusWindow(kind: WindowKind): void {
 }
 
 export function hideAll(): void {
-  // 窗口操作会泵消息，必须摘钩执行，避免钩子回调重入 JS 导致进程崩溃
   withHookSuspended(() => {
-    const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
+    const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
     const t0 = Date.now()
     logTrace('[hide] hideAll begin')
-    const settings = getSettings()
-    // 默认老板键强调「按一下就退出」，强制隐藏；用户自定义按键时伪装文字仍生效
-    const isDefaultBoss = settings.bossKey === DEFAULT_SETTINGS.bossKey
-    const disguise = settings.hideText.trim().length > 0 && !isDefaultBoss
-    if (!disguise) {
-      for (const kind of VIEW_WINDOWS) {
-        const win = getWindow(kind)
-        if (win) {
-          const t = trace ? Date.now() : 0
-          win.hide()
-          if (trace && Date.now() - t > 100) {
-            console.log('[perf] hide(' + kind + ') 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
-          }
+    for (const kind of VIEW_WINDOWS) {
+      const win = getWindow(kind)
+      if (win) {
+        const t = trace ? Date.now() : 0
+        win.hide()
+        if (trace && Date.now() - t > 100) {
+          console.log('[perf] hide(' + kind + ') 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
         }
       }
-      // 设置窗口一起收起：否则 anyVisible 恒为 true，每次点击都重复执行隐藏，
-      // 而且点「别的程序」后设置窗口还挂在最前面挡视线。点进设置窗口本身不隐藏
-      // （坐标落在窗口内会被 handleOutsideClick 忽略）。
-      const setting = getWindow('setting')
-      if (setting?.isVisible()) setting.hide()
     }
+    // 设置窗口一起收起：否则 anyVisible 恒为 true，每次点击都重复执行隐藏，
+    // 而且点「别的程序」后设置窗口还挂在最前面挡视线。点进设置窗口本身不隐藏
+    // （坐标落在窗口内会被 handleOutsideClick 忽略）。
+    const setting = getWindow('setting')
+    if (setting?.isVisible()) setting.hide()
     bossHidden = true
     sendCommand('boss')
     logTrace(`[hide] hideAll done in ${Date.now() - t0}ms`)
@@ -446,15 +440,14 @@ export function hideAll(): void {
 }
 
 export function showAll(): void {
-  // 窗口操作会泵消息，必须摘钩执行（理由同 hideAll）
   withHookSuspended(() => {
-    const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
+    const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
     const t0 = Date.now()
     logTrace('[show] showAll begin')
     // 短免疫期只用于吸收「显示瞬间」的抖动；点击窗口外隐藏由坐标判断，不依赖焦点
     immuneUntil = Date.now() + 350
     for (const kind of VIEW_WINDOWS) {
-      // 窗口被销毁过（托盘「销毁网页窗口」等）时老板键也要能重新打开
+      // 窗口被关闭过（渲染层 windowControl('close') 等）时老板键也要能重新打开
       const win = getWindow(kind) ?? createWindow(kind)
       const wasVisible = win.isVisible()
       if (!wasVisible) {
@@ -600,7 +593,7 @@ function movePointerToCenter(win: BrowserWindow): void {
   setCursorPosition(physical.x, physical.y)
 }
 
-/** 焦点在别的程序时，把网页窗口拉回前台并让鼠标指针回到窗口中心。 */
+/** 焦点在别的程序时，把网页设置窗口拉回前台并让鼠标指针回到窗口中心。 */
 export function restoreFocus(movePointer = true): void {
   withHookSuspended(() => {
     const win = createWindow('web')
@@ -627,11 +620,6 @@ export function toggleBoss(): void {
   const visible = web ? web.isVisible() : false
   if (visible && !bossHidden) hideAll()
   else showAll()
-}
-
-export function destroyAll(): void {
-  for (const kind of VIEW_WINDOWS) closeWindow(kind)
-  bossHidden = false
 }
 
 function applyOpacity(): void {

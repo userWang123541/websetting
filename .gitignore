@@ -3,3 +3,7 @@ node_modules/
 .selftest-profile/
 out/
 .workbuddy-ai/
+.workbuddy/
+# 自检脚本产物（debug-selftest.bat 写在项目根目录）
+_capture_*.png
+_diag_*.json

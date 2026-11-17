@@ -4,7 +4,6 @@ import { getSettings, setSettings } from './settings'
 import {
   applyAlwaysOnTop,
   clampOpacity,
-  destroyAll,
   focusWindow,
   hideAll,
   isBossHidden,
@@ -26,28 +25,17 @@ function adjust(delta: number): void {
 
 function buildMenu(): Menu {
   const settings = getSettings()
-  const bookmarkItems = settings.bookmarks.length
-    ? settings.bookmarks.map((item) => ({
-        label: item.name,
-        click: () => {
-          setSettings({ webUrl: item.url })
-          openWindow('web')
-        }
-      }))
-    : [{ label: '（在偏好设置里添加）', enabled: false }]
-
   const menu = Menu.buildFromTemplate([
     {
-      label: isBossHidden() ? '显示查看窗口' : '隐藏查看窗口（老板键）',
+      label: isBossHidden() ? '显示网页设置窗口' : '隐藏网页设置窗口',
       click: () => toggleBoss()
     },
     { type: 'separator' },
-    { label: '打开网页窗口', click: () => openWindow('web') },
+    { label: '打开网页设置窗口', click: () => openWindow('web') },
     { label: '回到窗口（恢复焦点）', click: () => restoreFocus() },
     { label: '展开 / 收起工具条', click: () => sendCommand('toolbar') },
-    { label: '偏好设置', click: () => focusWindow('setting') },
+    { label: '网页设置', click: () => focusWindow('setting') },
     { type: 'separator' },
-    { label: '常用网址', submenu: bookmarkItems },
     {
       label: '沉浸模式（隐藏上方工具条）',
       type: 'checkbox',
@@ -87,7 +75,6 @@ function buildMenu(): Menu {
     { type: 'separator' },
     { label: '全部显示', click: () => showAll() },
     { label: '全部隐藏', click: () => hideAll() },
-    { label: '销毁网页窗口', click: () => destroyAll() },
     { type: 'separator' },
     {
       label: '退出',
@@ -109,7 +96,7 @@ function refreshMenu(): void {
 export function createTray(): Tray {
   const icon = nativeImage.createFromPath(path.join(app.getAppPath(), 'resources/tray.png'))
   tray = new Tray(icon)
-  tray.setToolTip('查看工具 · 网页窗口')
+  tray.setToolTip('网页设置')
   tray.setContextMenu(buildMenu())
   tray.on('click', () => toggleBoss())
   return tray

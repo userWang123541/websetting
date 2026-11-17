@@ -1,7 +1,7 @@
 {
-  "name": "websetting",
+  "name": "webpage-setting",
   "version": "1.0.0",
-  "description": "网页查看窗口 · 轻量桌面工具",
+  "description": "网页设置 · 轻量桌面工具",
   "main": "./out/main/index.js",
   "license": "MIT",
   "private": true,
@@ -12,7 +12,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {
-    "koffi": "^3.3.7",
     "vue": "^3.5.45",
     "vue-router": "^4.6.4"
   },

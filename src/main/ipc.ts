@@ -1,9 +1,8 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { getSettings, setSettings } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
 import {
   clampOpacity,
-  destroyAll,
   findKind,
   focusWindow,
   getWindow,
@@ -24,7 +23,6 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.hideAll, () => hideAll())
   ipcMain.handle(IPC.showAll, () => showAll())
   ipcMain.handle(IPC.toggleBoss, () => toggleBoss())
-  ipcMain.handle(IPC.destroyAll, () => destroyAll())
 
   ipcMain.handle(IPC.setOpacity, (event, value: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -88,10 +86,4 @@ export function registerIpc(): void {
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log
   ipcMain.on(IPC.debugLog, (_event, message: unknown) => logTrace(String(message)))
-  ipcMain.handle(IPC.appInfo, () => ({
-    version: app.getVersion(),
-    platform: process.platform,
-    electron: process.versions.electron,
-    chrome: process.versions.chrome
-  }))
 }

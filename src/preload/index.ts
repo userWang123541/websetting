@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
-import type { WebSettingApi } from '../shared/api'
+import type { WebpageSettingApi } from '../shared/api'
 import type { AppSettings, WindowCommand, WindowKind } from '../shared'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -10,7 +10,7 @@ function on<T>(channel: string, cb: (payload: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
-const api: WebSettingApi = {
+const api: WebpageSettingApi = {
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   setSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke(IPC.settingsSet, patch),
   onSettingsChange: (cb) => on<AppSettings>(IPC.settingsChanged, cb),
@@ -21,7 +21,6 @@ const api: WebSettingApi = {
   hideAll: () => ipcRenderer.invoke(IPC.hideAll),
   showAll: () => ipcRenderer.invoke(IPC.showAll),
   toggleBoss: () => ipcRenderer.invoke(IPC.toggleBoss),
-  destroyAll: () => ipcRenderer.invoke(IPC.destroyAll),
 
   windowControl: (action) => ipcRenderer.invoke(IPC.windowControl, action),
   resizeWindow: (width: number, height: number) =>
@@ -30,8 +29,7 @@ const api: WebSettingApi = {
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
-  setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
-  getAppInfo: () => ipcRenderer.invoke(IPC.appInfo)
+  setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value)
 }
 
 contextBridge.exposeInMainWorld('api', api)

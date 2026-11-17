@@ -6,5 +6,5 @@ import './styles.css'
 
 initStore().finally(() => {
   createApp(App).use(router).mount('#app')
-  console.log('[websetting] renderer booted', location.hash)
+  console.log('[webpage-setting] renderer booted', location.hash)
 })

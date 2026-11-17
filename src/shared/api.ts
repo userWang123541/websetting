@@ -1,6 +1,6 @@
-import type { AppInfo, AppSettings, WindowCommand, WindowKind } from './index'
+import type { AppSettings, WindowCommand, WindowKind } from './index'
 
-export interface WebSettingApi {
+export interface WebpageSettingApi {
   getSettings(): Promise<AppSettings>
   setSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   onSettingsChange(cb: (settings: AppSettings) => void): () => void
@@ -11,7 +11,6 @@ export interface WebSettingApi {
   hideAll(): Promise<void>
   showAll(): Promise<void>
   toggleBoss(): Promise<void>
-  destroyAll(): Promise<void>
 
   windowControl(action: 'hide' | 'close' | 'minimize'): Promise<void>
   resizeWindow(width: number, height: number): Promise<void>
@@ -21,5 +20,4 @@ export interface WebSettingApi {
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   setOpacity(value: number): Promise<void>
-  getAppInfo(): Promise<AppInfo>
 }

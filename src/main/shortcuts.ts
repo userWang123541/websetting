@@ -1,10 +1,10 @@
 import { globalShortcut } from 'electron'
 import { getSettings, subscribe } from './settings'
-import { destroyAll, hideAll, openWindow, restoreFocus, sendCommand, toggleBoss } from './windows'
+import { hideAll, openWindow, restoreFocus, sendCommand, toggleBoss } from './windows'
 import { normalizeAccelerator } from '../shared'
 import type { AppSettings } from '../shared'
 
-const KEY_FIELDS = ['bossKey', 'destroyKey', 'focusKey', 'builtinComboKeys'] as const
+const KEY_FIELDS = ['bossKey', 'focusKey', 'builtinComboKeys'] as const
 
 export function registerAll(): void {
   globalShortcut.unregisterAll()
@@ -15,7 +15,7 @@ export function registerAll(): void {
     try {
       const normalized = normalizeAccelerator(accelerator)
       const wrapped = (): void => {
-        if (process.env.WEBSETTING_SHORTCUT_TRACE === '1') {
+        if (process.env.WEBPAGE_SETTING_SHORTCUT_TRACE === '1') {
           console.log('[shortcut] 回调触发:', normalized)
         }
         action()
@@ -23,7 +23,7 @@ export function registerAll(): void {
       const ok = globalShortcut.register(normalized, wrapped)
       if (!ok) {
         console.warn('[shortcut] 快捷键已被占用或格式无效:', accelerator, '→', normalized)
-      } else if (process.env.WEBSETTING_SHORTCUT_TRACE === '1') {
+      } else if (process.env.WEBPAGE_SETTING_SHORTCUT_TRACE === '1') {
         console.log('[shortcut] 注册成功:', normalized)
       }
     } catch (error) {
@@ -32,7 +32,6 @@ export function registerAll(): void {
   }
 
   reg(settings.bossKey, () => toggleBoss())
-  reg(settings.destroyKey, () => destroyAll())
   reg(settings.focusKey, () => restoreFocus())
 
   if (settings.builtinComboKeys) {

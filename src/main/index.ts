@@ -5,7 +5,6 @@ import { registerIpc } from './ipc'
 import {
   applyAutoLaunch,
   createWindow,
-  destroyAll,
   getCursorPosition,
   getWindow,
   handleOutsideClick,
@@ -29,6 +28,18 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => createWindow('setting'))
 
+  // 被控网页里所有「新开标签页」的链接（target=_blank / window.open）一律
+  // 加载进同一个 webview，不弹新窗口、不转给系统浏览器
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//.test(url) && !contents.isDestroyed()) {
+        void contents.loadURL(url).catch(() => {})
+      }
+      return { action: 'deny' }
+    })
+  })
+
   app.whenReady().then(() => {
     registerIpc()
     applyAutoLaunch(getSettings().autoLaunch)
@@ -38,17 +49,17 @@ if (!app.requestSingleInstanceLock()) {
     createTray()
     createWindow('setting')
 
-    // 可选自检：WEBSETTING_SELFTEST=1 npm start，打开网页窗口并核验状态后自动退出。
-    if (process.env.WEBSETTING_SELFTEST === '1') {
+    // 可选自检：WEBPAGE_SETTING_SELFTEST=1 npm start，打开网页设置窗口并核验状态后自动退出。
+    if (process.env.WEBPAGE_SETTING_SELFTEST === '1') {
       const root = app.getAppPath()
-      const holdSeconds = Math.max(6, Number(process.env.WEBSETTING_SELFTEST_HOLD ?? 12))
+      const holdSeconds = Math.max(6, Number(process.env.WEBPAGE_SETTING_SELFTEST_HOLD ?? 12))
       const originalOpacity = getSettings().opacity
       for (const kind of VIEW_WINDOWS) createWindow(kind)
 
       setTimeout(async () => {
         setSettings({ opacity: 0.4 })
         const win = getWindow('web')
-        console.log('[selftest] 网页窗口透明度:', win ? win.getOpacity().toFixed(2) : 'n/a')
+        console.log('[selftest] 网页设置窗口透明度:', win ? win.getOpacity().toFixed(2) : 'n/a')
         const boss = getSettings().bossKey
         console.log(
           '[selftest] 老板键:',
@@ -65,13 +76,13 @@ if (!app.requestSingleInstanceLock()) {
           '注册状态:',
           globalShortcut.isRegistered(normalizeAccelerator(focusKey))
         )
-        if (process.env.WEBSETTING_SELFTEST_BOSS === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_BOSS === '1' && win) {
           hideAll()
           console.log('[selftest] 窗口显隐逻辑（直接调用）隐藏后可见:', win.isVisible())
           showAll()
           console.log('[selftest] 窗口显隐逻辑（直接调用）显示后可见:', win.isVisible())
         }
-        if (process.env.WEBSETTING_SELFTEST_FOCUS === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_FOCUS === '1' && win) {
           hideAll()
           restoreFocus(false)
           console.log('[selftest] 恢复焦点后可见:', win.isVisible(), '聚焦:', win.isFocused())
@@ -121,7 +132,7 @@ if (!app.requestSingleInstanceLock()) {
             console.warn('[selftest] 网页焦点验证失败', error)
           }
         }
-        if (process.env.WEBSETTING_SELFTEST_WINDOW === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_WINDOW === '1' && win) {
           await new Promise((resolve) => setTimeout(resolve, 900))
           try {
             const id = await win.webContents.executeJavaScript(
@@ -157,7 +168,7 @@ if (!app.requestSingleInstanceLock()) {
           )
           console.log('[selftest] 点击窗口外隐藏需真实鼠标点击，见外部验证（程序内 blur 无法模拟）')
         }
-        if (process.env.WEBSETTING_SELFTEST_CURSOR === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_CURSOR === '1' && win) {
           const before = await getCursorPosition()
           restoreFocus(true)
           await new Promise((resolve) => setTimeout(resolve, 1400))
@@ -197,7 +208,7 @@ if (!app.requestSingleInstanceLock()) {
           `)
           console.log('[selftest] 窗口层状态:', inspect)
         }
-        if (process.env.WEBSETTING_SELFTEST_TOOLBAR === '1') {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_TOOLBAR === '1') {
           await win?.webContents.executeJavaScript(`
             (function () {
               const el = document.querySelector('.toolbar-handle');
@@ -218,7 +229,7 @@ if (!app.requestSingleInstanceLock()) {
           console.log('[selftest] 把手交互后窗口位置:', after ? `${after.x},${after.y}` : 'n/a')
           await new Promise((resolve) => setTimeout(resolve, 450))
         }
-        if (process.env.WEBSETTING_SELFTEST_RESIZE === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_RESIZE === '1' && win) {
           showAll()
           await new Promise((resolve) => setTimeout(resolve, 400))
           const before = win.getBounds()
@@ -260,22 +271,15 @@ if (!app.requestSingleInstanceLock()) {
             )
             const guest = Number(id) ? webContents.fromId(Number(id)) : null
             if (guest) {
-              // 诊断需要正文：优先跳到最近读过的一本书页（有正文文字/画布）
-              const readerUrl = getSettings().history.find((u) => u.includes('/reader/'))
-              if (readerUrl && !guest.getURL().includes('/reader/')) {
-                console.log('[selftest] 诊断跳转到书页:', readerUrl)
-                await guest.loadURL(readerUrl).catch(() => {})
-                await new Promise((resolve) => setTimeout(resolve, 8000))
-              }
               const diag = await guest.executeJavaScript(`
                 (function () {
                   var sheetInfo = 'none';
                   try {
-                    sheetInfo = window.__websetting_text_sheet
-                      ? window.__websetting_text_sheet.cssRules.length + ' rules'
+                    sheetInfo = window.__webpage_setting_text_sheet
+                      ? window.__webpage_setting_text_sheet.cssRules.length + ' rules'
                       : 'none';
                   } catch (e) { sheetInfo = 'err:' + e.message; }
-                  var canvasG = window.__websetting_text_canvas;
+                  var canvasG = window.__webpage_setting_text_canvas;
                   var canvasInfo = null;
                   if (canvasG) {
                     var ov = [];
@@ -348,7 +352,7 @@ if (!app.requestSingleInstanceLock()) {
             console.warn('[selftest] 截图失败', kind, error)
           }
         }
-        if (process.env.WEBSETTING_SELFTEST_CLICK === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_CLICK === '1' && win) {
           await new Promise((resolve) => setTimeout(resolve, 600))
           console.log('[selftest] 鼠标钩子:', isMouseHookActive() ? 'active' : 'inactive')
           showAll()
@@ -369,7 +373,7 @@ if (!app.requestSingleInstanceLock()) {
             win.isVisible()
           )
         }
-        if (process.env.WEBSETTING_SELFTEST_INPUT === '1' && win) {
+        if (process.env.WEBPAGE_SETTING_SELFTEST_INPUT === '1' && win) {
           // 分层输入定位：guest 页面挂 mousedown 计数器，先 OS 真实点击（外部注入），
           // 再 Chromium sendInputEvent 注入，对比 guest.__c 计数即可判断断在哪一层。
           showAll()
@@ -428,7 +432,7 @@ if (!app.requestSingleInstanceLock()) {
                    }, true); "host-hooked"`
                 )
                 .catch(() => {})
-              const holdSec = Math.max(30, Number(process.env.WEBSETTING_SELFTEST_HOLD ?? 60))
+              const holdSec = Math.max(30, Number(process.env.WEBPAGE_SETTING_SELFTEST_HOLD ?? 60))
               const monitor = setInterval(() => {
                 win.webContents
                   .executeJavaScript(
@@ -462,8 +466,8 @@ if (!app.requestSingleInstanceLock()) {
             console.warn('[selftest-input] 失败', error)
           }
         }
-        // 放在最后：会销毁并重建窗口，避免影响上面的检查
-        if (process.env.WEBSETTING_SELFTEST_TOGGLE === '1') {
+        // 放在最后：老板键切换会隐藏/显示窗口，避免影响上面的检查
+        if (process.env.WEBPAGE_SETTING_SELFTEST_TOGGLE === '1') {
           showAll()
           await new Promise((resolve) => setTimeout(resolve, 1700))
           console.log('[selftest] 起始可见:', getWindow('web')?.isVisible())
@@ -475,12 +479,6 @@ if (!app.requestSingleInstanceLock()) {
           console.log('[selftest] 第 2 次老板键后可见:', getWindow('web')?.isVisible())
           await new Promise((resolve) => setTimeout(resolve, 1800))
           console.log('[selftest] 静置 1.8s 后可见(不应被自动隐藏):', getWindow('web')?.isVisible())
-          destroyAll()
-          await new Promise((resolve) => setTimeout(resolve, 300))
-          console.log('[selftest] 销毁后窗口存在:', !!getWindow('web'))
-          toggleBoss()
-          await new Promise((resolve) => setTimeout(resolve, 900))
-          console.log('[selftest] 老板键重建后可见:', getWindow('web')?.isVisible() ?? 'n/a')
         }
       }, 2500)
 
@@ -491,18 +489,18 @@ if (!app.requestSingleInstanceLock()) {
       }, holdSeconds * 1000)
     }
 
-    console.log('[websetting] 启动完成，版本', app.getVersion())
+    console.log('[webpage-setting] 启动完成，版本', app.getVersion())
 
-    // 主线程心跳：WEBSETTING_HEARTBEAT=1 时每 250ms 打一行时间戳。
+    // 主线程心跳：WEBPAGE_SETTING_HEARTBEAT=1 时每 250ms 打一行时间戳。
     // 分析日志里相邻 beat 的间隔即可定位「主线程停滞」发生的时间与时长。
-    if (process.env.WEBSETTING_HEARTBEAT === '1') {
+    if (process.env.WEBPAGE_SETTING_HEARTBEAT === '1') {
       setInterval(() => console.log('[beat]', Date.now()), 250)
     }
 
-    // 主线程冻结模拟：WEBSETTING_SELFTEST_BLOCK_MS=15000 npm start → 启动 5 秒后
+    // 主线程冻结模拟：WEBPAGE_SETTING_SELFTEST_BLOCK_MS=15000 npm start → 启动 5 秒后
     // 主线程忙等 15 秒。修复验证点：主线程挂死期间，助手钩子回调不写管道
     // （事件压内存队列），系统鼠标必须全程流畅；恢复后 Alt+/ 仍能唤回窗口。
-    const blockMs = Number(process.env.WEBSETTING_SELFTEST_BLOCK_MS || 0)
+    const blockMs = Number(process.env.WEBPAGE_SETTING_SELFTEST_BLOCK_MS || 0)
     if (blockMs > 0) {
       setTimeout(() => {
         console.log('[selftest-block] 主线程开始忙等', blockMs, 'ms（此刻起可注入真实/合成鼠标按键）')

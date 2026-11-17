@@ -30,7 +30,7 @@ function close(): void {
       >
         顶
       </button>
-      <button class="icon-btn" title="打开偏好设置" @click="openSetting">设</button>
+      <button class="icon-btn" title="打开网页设置" @click="openSetting">设</button>
       <button class="icon-btn close" title="关闭窗口" @click="close">×</button>
     </div>
   </div>

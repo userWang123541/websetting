@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import WindowChrome from '../components/WindowChrome.vue'
-import { flash, settings, updateSettings } from '../store'
+import { settings, updateSettings } from '../store'
 import { MOBILE_UA } from '../shared'
 import type { WindowCommand } from '../shared'
 
@@ -13,7 +13,6 @@ interface WebviewElement extends HTMLElement {
   loadURL(url: string): void
   getURL(): string
   setZoomFactor(factor: number): void
-  canGoBack(): boolean
   executeJavaScript(code: string): Promise<unknown>
   capturePage(): Promise<{ getSize(): { width: number; height: number }; toDataURL(): string }>
 }
@@ -44,7 +43,7 @@ const WEB_FADE_OFF = `
 // 隐藏网页自身滚动条（右侧滑动条），不改网页布局
 const WEB_HIDE_SCROLLBAR = `
 (function () {
-  var id = '__websetting_hide_scrollbar';
+  var id = '__webpage_setting_hide_scrollbar';
   var style = document.getElementById(id);
   if (!style) {
     style = document.createElement('style');
@@ -81,17 +80,17 @@ const TEXT_ONLY_STYLE_SCRIPT = `
         'display:none!important}';
     }
   }
-  var sheet = window.__websetting_text_sheet;
+  var sheet = window.__webpage_setting_text_sheet;
   if (!p.enabled) {
     if (sheet && document.adoptedStyleSheets) {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
     }
-    window.__websetting_text_sheet = null;
+    window.__webpage_setting_text_sheet = null;
     return 1;
   }
   if (!sheet) {
     sheet = new CSSStyleSheet();
-    window.__websetting_text_sheet = sheet;
+    window.__webpage_setting_text_sheet = sheet;
     document.adoptedStyleSheets = (document.adoptedStyleSheets || []).concat([sheet]);
   }
   sheet.replaceSync(css);
@@ -104,8 +103,8 @@ const TEXT_ONLY_STYLE_SCRIPT = `
 // 读不到（跨域图片污染 / WebGL）就保持原样，绝不把页面藏成空白。
 const TEXT_ONLY_CANVAS_SCRIPT = `
 (function (p) {
-  var G = window.__websetting_text_canvas;
-  if (!G) G = window.__websetting_text_canvas = { timer: 0, overlays: [], params: null, scrollBound: false };
+  var G = window.__webpage_setting_text_canvas;
+  if (!G) G = window.__webpage_setting_text_canvas = { timer: 0, overlays: [], params: null, scrollBound: false };
   function clearOne(ov) {
     try {
       if (ov.__src && ov.__src.__wsOpacity !== undefined) {
@@ -270,9 +269,9 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
  */
 const AUTO_SCROLL_SCRIPT = `
 (function (cmd) {
-  var S = window.__websettingAutoScroll;
+  var S = window.__webpageSettingAutoScroll;
   if (!S) {
-    S = window.__websettingAutoScroll = {
+    S = window.__webpageSettingAutoScroll = {
       running: false,
       speedPx: 24,
       raf: 0,
@@ -382,10 +381,9 @@ interface AutoScrollStatus {
 
 const webview = ref<WebviewElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
-const address = ref(settings.webUrl || settings.homeUrl)
+const address = ref(settings.webUrl)
 const loading = ref(false)
 const loadError = ref('')
-const disguised = ref(false)
 const toolbarVisible = ref(true)
 const compact = ref(false)
 
@@ -404,14 +402,12 @@ function onResize(): void {
 /** 纯点击切换，不依赖鼠标悬停。 */
 function toggleToolbar(): void {
   toolbarVisible.value = !toolbarVisible.value
-  flash(toolbarVisible.value ? '工具条已展开' : '工具条已收起')
   scheduleLineSnap(450)
 }
 
 function toggleImmersive(): void {
   const next = !settings.immersive
   updateSettings({ immersive: next })
-  flash(next ? '沉浸模式：点侧边小把手展开工具条' : '已退出沉浸模式')
 }
 
 watch(autoHide, (value) => {
@@ -506,14 +502,8 @@ function onHandleClick(): void {
 
 function normalize(value: string): string {
   const trimmed = value.trim()
-  if (!trimmed) return settings.homeUrl
+  if (!trimmed) return settings.webUrl
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
-}
-
-function pushHistory(url: string): void {
-  if (!url || /^(about:|file:|devtools:)/i.test(url)) return
-  const list = [url, ...settings.history.filter((item) => item !== url)].slice(0, 20)
-  updateSettings({ history: list })
 }
 
 function navigateTo(rawUrl: string): void {
@@ -533,7 +523,7 @@ function navigate(): void {
 }
 
 function goHome(): void {
-  navigateTo(settings.homeUrl)
+  navigateTo(settings.webUrl)
 }
 
 function goBack(): void {
@@ -1229,7 +1219,6 @@ function onOpacityInput(event: Event): void {
 function onUaChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value === 'mobile' ? 'mobile' : 'desktop'
   updateSettings({ userAgent: value })
-  flash(value === 'mobile' ? '已切换为移动版 UA' : '已切换为桌面版 UA')
 }
 
 function onTextOnlyModeChange(event: Event): void {
@@ -1252,17 +1241,10 @@ function onTextOnlyOpacityInput(event: Event): void {
   updateSettings({ textOnlyOpacity: value })
 }
 
-function onBookmarkSelect(event: Event): void {
-  const select = event.target as HTMLSelectElement
-  if (select.value) navigateTo(select.value)
-  select.value = ''
-}
-
 function onNavigated(): void {
   const url = webview.value?.getURL?.()
   if (!url) return
   address.value = url
-  pushHistory(url)
 }
 
 function onStartLoading(): void {
@@ -1333,13 +1315,11 @@ function onCommand(command: WindowCommand): void {
   if (command === 'toolbar') {
     toggleToolbar()
   } else if (command === 'boss') {
-    if (settings.hideText.trim()) disguised.value = true
     toolbarVisible.value = false
     // 老板键隐藏时先停，唤出后再接着播放
     autoScrollPaused = true
     stopAutoScroll()
   } else if (command === 'show') {
-    disguised.value = false
     scheduleLineSnap(400)
     autoScrollPaused = false
     if (settings.autoScroll) void startAutoScroll()
@@ -1386,12 +1366,12 @@ function hexToRgb(hex: string): [number, number, number] {
 // 结果经 console.log('[textonly-diag]', ...) 由主进程落盘 diag.log
 const TEXT_ONLY_DIAG_SCRIPT = `
 (function () {
-  var sheet = window.__websetting_text_sheet;
+  var sheet = window.__webpage_setting_text_sheet;
   var rules = -1;
   try { rules = sheet ? sheet.cssRules.length : -1; } catch (e) { rules = -2; }
   var css0 = '';
   try { css0 = sheet && sheet.cssRules.length ? sheet.cssRules[0].cssText.slice(0, 120) : ''; } catch (e) {}
-  var g = window.__websetting_text_canvas;
+  var g = window.__webpage_setting_text_canvas;
   var ovInfo = [];
   if (g) {
     for (var i = 0; i < g.overlays.length; i++) {
@@ -1665,16 +1645,6 @@ onUnmounted(() => {
             @keydown.enter="navigate"
           />
           <button class="btn small primary" @click="navigate">打开</button>
-          <select
-            style="width: 108px; flex: 0 0 108px; height: 26px"
-            title="常用网址"
-            @change="onBookmarkSelect"
-          >
-            <option value="">常用网址</option>
-            <option v-for="(item, index) in settings.bookmarks" :key="index" :value="item.url">
-              {{ item.name }}
-            </option>
-          </select>
         </div>
 
         <div
@@ -1808,16 +1778,6 @@ onUnmounted(() => {
         <span style="opacity: 0.8">网址需写完整域名，例如 weread.qq.com</span>
         <span style="flex: 1" />
         <button class="btn small" style="height: 22px" @click="dismissError">关闭</button>
-      </div>
-      <div
-        v-if="disguised"
-        class="no-drag"
-        style="position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #f7f7f5"
-      >
-        <div style="font-size: 15px; color: #4a5060; line-height: 1.8; max-width: 78%; text-align: center">
-          {{ settings.hideText }}
-        </div>
-        <span style="font-size: 10px; color: #a2a9b8">按老板键恢复</span>
       </div>
     </div>
 

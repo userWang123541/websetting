@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DEFAULT_BOOKMARKS, DEFAULT_SETTINGS } from '../shared'
+import { DEFAULT_SETTINGS } from '../shared'
 import type { AppSettings } from '../shared'
 
 type Listener = (next: AppSettings, prev: AppSettings) => void
@@ -13,13 +13,16 @@ function filePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
 }
 
+/** 改名前的旧数据目录（websetting），仅用于一次性迁移配置。 */
+function legacyFilePath(): string {
+  return path.join(path.dirname(app.getPath('userData')), 'websetting', 'settings.json')
+}
+
 /** 只保留当前版本认识的字段，顺带把旧配置迁移过来。 */
 function sanitize(raw: unknown): AppSettings {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const next: AppSettings = {
     ...DEFAULT_SETTINGS,
-    bookmarks: DEFAULT_BOOKMARKS.map((item) => ({ ...item })),
-    history: [],
     bounds: {}
   }
   const target = next as unknown as Record<string, unknown>
@@ -31,9 +34,6 @@ function sanitize(raw: unknown): AppSettings {
   if (typeof source.webOpacity === 'number' && Number.isFinite(source.webOpacity)) {
     next.opacity = Math.min(1, Math.max(0.15, source.webOpacity))
   }
-  if (next.destroyKey === 'Ctrl+Alt+X') next.destroyKey = DEFAULT_SETTINGS.destroyKey
-  if (!Array.isArray(next.bookmarks)) next.bookmarks = DEFAULT_BOOKMARKS.map((item) => ({ ...item }))
-  if (!Array.isArray(next.history)) next.history = []
   if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
   if (next.textOnlyMode !== 'removeBg' && next.textOnlyMode !== 'textOnly') {
     next.textOnlyMode = DEFAULT_SETTINGS.textOnlyMode
@@ -66,6 +66,19 @@ function load(): AppSettings {
     raw = JSON.parse(fs.readFileSync(filePath(), 'utf8'))
   } catch {
     /* 首次运行没有配置文件 */
+  }
+  // 软件改名后 userData 目录从 websetting 变为 webpage-setting：
+  // 新目录还没有配置时，尝试把旧目录的 settings.json 迁移过来，避免用户设置丢失。
+  if (raw === null) {
+    try {
+      const legacy = legacyFilePath()
+      if (fs.existsSync(legacy)) {
+        raw = JSON.parse(fs.readFileSync(legacy, 'utf8'))
+        console.log('[webpage-setting] 已从旧目录迁移配置:', legacy)
+      }
+    } catch (error) {
+      console.error('[webpage-setting] 旧配置迁移失败:', error)
+    }
   }
   const merged = sanitize(raw)
   // 回写规范化结果，清掉已经废弃的字段（下次启动不再重复迁移）
