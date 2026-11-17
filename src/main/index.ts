@@ -251,6 +251,91 @@ if (!app.requestSingleInstanceLock()) {
             after.width > before.width ? '(已放大)' : '(未变化?)'
           )
         }
+        // 纯文字模式诊断：钻进 guest 网页，把注入状态挖出来落盘，
+        // 用于排查「设置了黑字但页面看不到/颜色不对」一类问题
+        if (win) {
+          try {
+            const id = await win.webContents.executeJavaScript(
+              'document.querySelector("webview")?.getWebContentsId?.() ?? 0'
+            )
+            const guest = Number(id) ? webContents.fromId(Number(id)) : null
+            if (guest) {
+              // 诊断需要正文：优先跳到最近读过的一本书页（有正文文字/画布）
+              const readerUrl = getSettings().history.find((u) => u.includes('/reader/'))
+              if (readerUrl && !guest.getURL().includes('/reader/')) {
+                console.log('[selftest] 诊断跳转到书页:', readerUrl)
+                await guest.loadURL(readerUrl).catch(() => {})
+                await new Promise((resolve) => setTimeout(resolve, 8000))
+              }
+              const diag = await guest.executeJavaScript(`
+                (function () {
+                  var sheetInfo = 'none';
+                  try {
+                    sheetInfo = window.__websetting_text_sheet
+                      ? window.__websetting_text_sheet.cssRules.length + ' rules'
+                      : 'none';
+                  } catch (e) { sheetInfo = 'err:' + e.message; }
+                  var canvasG = window.__websetting_text_canvas;
+                  var canvasInfo = null;
+                  if (canvasG) {
+                    var ov = [];
+                    for (var i = 0; i < canvasG.overlays.length; i++) {
+                      var o = canvasG.overlays[i];
+                      ov.push({
+                        w: o.width, h: o.height,
+                        opacity: o.style.opacity,
+                        srcOpacity: o.__src ? o.__src.style.opacity : null,
+                        srcW: o.__src ? o.__src.width : null,
+                        srcH: o.__src ? o.__src.height : null
+                      });
+                    }
+                    canvasInfo = { overlays: ov, timer: !!canvasG.timer, params: canvasG.params };
+                  }
+                  var bodyBg = '', htmlBg = '', sampleColor = '';
+                  try { bodyBg = getComputedStyle(document.body).backgroundColor; } catch (e) { bodyBg = 'err:' + e.message; }
+                  try { htmlBg = getComputedStyle(document.documentElement).backgroundColor; } catch (e) { htmlBg = 'err:' + e.message; }
+                  try {
+                    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                    var node = null;
+                    while ((node = walker.nextNode())) {
+                      if (node.textContent.trim().length > 4) {
+                        var el = node.parentElement;
+                        var st = getComputedStyle(el);
+                        sampleColor = st.color + ' | fill:' + st.webkitTextFillColor + ' | tag:' + el.tagName +
+                          ' | fs:' + st.fontSize + ' | text:' + node.textContent.trim().slice(0, 12);
+                        break;
+                      }
+                    }
+                  } catch (e) { sampleColor = 'err:' + e.message; }
+                  return JSON.stringify({
+                    url: location.href.slice(0, 90),
+                    visibility: document.visibilityState,
+                    adoptedSheets: (document.adoptedStyleSheets || []).length,
+                    textSheet: sheetInfo,
+                    bodyBg: bodyBg,
+                    htmlBg: htmlBg,
+                    sampleText: sampleColor,
+                    canvasCount: document.querySelectorAll('canvas').length,
+                    canvas: canvasInfo
+                  });
+                })()
+              `)
+              console.log('[selftest] guest 纯文字诊断:', diag)
+              fs.writeFileSync(path.join(root, '_diag_guest.json'), String(diag))
+              try {
+                const image = await guest.capturePage()
+                fs.writeFileSync(path.join(root, '_capture_guest.png'), image.toPNG())
+                console.log('[selftest] guest 截图已保存')
+              } catch (error) {
+                console.warn('[selftest] guest 截图失败', error)
+              }
+            } else {
+              console.log('[selftest] 未取得 guest（纯文字诊断跳过）')
+            }
+          } catch (error) {
+            console.warn('[selftest] 纯文字诊断失败', error)
+          }
+        }
         for (const kind of ['setting', 'web'] as const) {
           const target = getWindow(kind)
           if (!target) continue

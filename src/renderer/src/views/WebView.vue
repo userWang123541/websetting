@@ -59,32 +59,42 @@ const WEB_HIDE_SCROLLBAR = `
 // ---- 纯文字模式 ----
 // 普通网页：透明所有背景（含 html/body，透出桌面）、统一文字颜色/透明度；
 // 只留文字模式再隐藏图片视频等元素。canvas 不在 CSS 里隐藏，交给覆盖层脚本。
+// 注入用 adoptedStyleSheets（构造式样式表）：GitLab 等严格 CSP 页面会拦 <style> 标签，
+// 这种方式不受 CSP 限制；样式表挂在 window 上复用，参数变化时 replaceSync 热更新。
 const TEXT_ONLY_STYLE_SCRIPT = `
 (function (p) {
-  var id = '__websetting_text_only_style';
-  var old = document.getElementById(id);
-  if (old && old.parentNode) old.parentNode.removeChild(old);
-  if (!p.enabled) return 1;
-  var c = 'rgba(' + p.colorRgb[0] + ',' + p.colorRgb[1] + ',' + p.colorRgb[2] + ',' + p.opacity + ')';
-  // 描边色由主进程按字色亮度取反传入；八向 1px + 一圈柔化，任何背景上都清晰
-  var ts = 'none';
-  if (p.outline) {
-    var e = 'rgba(' + p.outlineRgb[0] + ',' + p.outlineRgb[1] + ',' + p.outlineRgb[2] + ',0.9)';
-    ts = '1px 1px 0 ' + e + ',-1px -1px 0 ' + e + ',1px -1px 0 ' + e + ',-1px 1px 0 ' + e + ',' +
-         '0 1px 0 ' + e + ',0 -1px 0 ' + e + ',1px 0 0 ' + e + ',-1px 0 0 ' + e + ',0 0 2px ' + e;
+  var css = '';
+  if (p.enabled) {
+    var c = 'rgba(' + p.colorRgb[0] + ',' + p.colorRgb[1] + ',' + p.colorRgb[2] + ',' + p.opacity + ')';
+    var ts = 'none';
+    if (p.outline) {
+      var e = 'rgba(' + p.outlineRgb[0] + ',' + p.outlineRgb[1] + ',' + p.outlineRgb[2] + ',0.9)';
+      ts = '1px 1px 0 ' + e + ',-1px -1px 0 ' + e + ',1px -1px 0 ' + e + ',-1px 1px 0 ' + e + ',' +
+           '0 1px 0 ' + e + ',0 -1px 0 ' + e + ',1px 0 0 ' + e + ',-1px 0 0 ' + e + ',0 0 2px ' + e;
+    }
+    css = 'html,body{background:transparent!important}' +
+      '*,*::before,*::after{background-color:transparent!important;background-image:none!important;' +
+      'box-shadow:none!important;text-shadow:' + ts + '!important;color:' + c + '!important;' +
+      '-webkit-text-fill-color:' + c + '!important}';
+    if (p.mode === 'textOnly') {
+      css += 'img,video,svg,picture,object,embed,iframe,figure{' +
+        'display:none!important}';
+    }
   }
-  var css = 'html,body{background:transparent!important}' +
-    '*,*::before,*::after{background-color:transparent!important;background-image:none!important;' +
-    'box-shadow:none!important;text-shadow:' + ts + '!important;color:' + c + '!important;' +
-    '-webkit-text-fill-color:' + c + '!important}';
-  if (p.mode === 'textOnly') {
-    css += 'img,video,svg,picture,object,embed,iframe,figure{' +
-      'display:none!important}';
+  var sheet = window.__websetting_text_sheet;
+  if (!p.enabled) {
+    if (sheet && document.adoptedStyleSheets) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
+    }
+    window.__websetting_text_sheet = null;
+    return 1;
   }
-  var s = document.createElement('style');
-  s.id = id;
-  s.textContent = css;
-  (document.head || document.documentElement).appendChild(s);
+  if (!sheet) {
+    sheet = new CSSStyleSheet();
+    window.__websetting_text_sheet = sheet;
+    document.adoptedStyleSheets = (document.adoptedStyleSheets || []).concat([sheet]);
+  }
+  sheet.replaceSync(css);
   return 1;
 })(__PARAMS__)
 `
@@ -1333,6 +1343,11 @@ function onCommand(command: WindowCommand): void {
     scheduleLineSnap(400)
     autoScrollPaused = false
     if (settings.autoScroll) void startAutoScroll()
+    // 窗口隐藏期间改设置的网页注入会丢失（backgroundThrottling 关闭时
+    // visibilityState 不变化，visibilitychange 补救不会触发），
+    // 每次唤出窗口都用当前设置强制重新同步一次
+    syncTextOnly()
+    syncWebFade()
   } else if (command === 'focus-web') {
     focusWebContent()
   }
@@ -1367,8 +1382,61 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
+// 注入后采集网页内部真实状态：样式表是否挂上、覆盖层参数、实际文字颜色。
+// 结果经 console.log('[textonly-diag]', ...) 由主进程落盘 diag.log
+const TEXT_ONLY_DIAG_SCRIPT = `
+(function () {
+  var sheet = window.__websetting_text_sheet;
+  var rules = -1;
+  try { rules = sheet ? sheet.cssRules.length : -1; } catch (e) { rules = -2; }
+  var css0 = '';
+  try { css0 = sheet && sheet.cssRules.length ? sheet.cssRules[0].cssText.slice(0, 120) : ''; } catch (e) {}
+  var g = window.__websetting_text_canvas;
+  var ovInfo = [];
+  if (g) {
+    for (var i = 0; i < g.overlays.length; i++) {
+      var o = g.overlays[i];
+      ovInfo.push({ w: o.width, h: o.height, op: o.style.opacity, srcOp: o.__src ? o.__src.style.opacity : null });
+    }
+  }
+  var params = g && g.params ? JSON.stringify({ en: g.params.enabled, m: g.params.mode, c: g.params.colorRgb, o: g.params.opacity, ol: g.params.outline }) : 'none';
+  var bodyBg = '', textColor = '', canvases = [];
+  try { bodyBg = getComputedStyle(document.body).backgroundColor; } catch (e) { bodyBg = 'err'; }
+  try {
+    var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    var n;
+    while ((n = walker.nextNode())) {
+      if (n.textContent.trim().length > 4) {
+        var st = getComputedStyle(n.parentElement);
+        textColor = st.color + '/' + st.webkitTextFillColor + '@' + n.parentElement.tagName;
+        break;
+      }
+    }
+  } catch (e) { textColor = 'err'; }
+  try {
+    var list = document.querySelectorAll('canvas');
+    for (var j = 0; j < list.length && j < 6; j++) {
+      var c = list[j];
+      canvases.push({ w: c.width, h: c.height, op: c.style.opacity, cls: String(c.className || '').slice(0, 30) });
+    }
+  } catch (e) {}
+  return JSON.stringify({
+    url: location.href.slice(0, 70),
+    vis: document.visibilityState,
+    sheets: (document.adoptedStyleSheets || []).length,
+    rules: rules,
+    css0: css0,
+    overlays: ovInfo,
+    params: params,
+    bodyBg: bodyBg,
+    textColor: textColor,
+    canvases: canvases
+  });
+})()
+`
+
 /** 把纯文字模式的样式与画布覆盖层同步到网页；关闭时两条脚本各自清理还原。 */
-function syncTextOnly(): void {
+async function syncTextOnly(): Promise<void> {
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
   const enabled = settings.textOnly
@@ -1380,16 +1448,21 @@ function syncTextOnly(): void {
     cmd: enabled ? 'apply' : 'stop',
     mode: settings.textOnlyMode,
     colorRgb: [r, g, b],
-    opacity: Math.min(1, Math.max(0, settings.textOnlyOpacity)) / 100,
+    // textOnlyOpacity 是 0~100 刻度：先按 100 钳制再换算成 0~1。
+    // 之前误写成 Math.min(1, ...)，任何 ≥1 的值都被钳成 1 再 /100，
+    // 导致字透恒为 0.01（1% 不透明），字怎么设都看不见。
+    opacity: Math.min(100, Math.max(0, settings.textOnlyOpacity)) / 100,
     outline: settings.textOnlyOutline,
     outlineRgb: lum > 128 ? [0, 0, 0] : [255, 255, 255]
   })
-  el.executeJavaScript(TEXT_ONLY_STYLE_SCRIPT.replace('__PARAMS__', payload)).catch(() => {
-    /* 网页尚未就绪时忽略，下次 dom-ready 会重试 */
-  })
-  el.executeJavaScript(TEXT_ONLY_CANVAS_SCRIPT.replace('__PARAMS__', payload)).catch(() => {
-    /* 网页尚未就绪时忽略 */
-  })
+  try {
+    await el.executeJavaScript(TEXT_ONLY_STYLE_SCRIPT.replace('__PARAMS__', payload))
+    await el.executeJavaScript(TEXT_ONLY_CANVAS_SCRIPT.replace('__PARAMS__', payload))
+    const diag = await el.executeJavaScript(TEXT_ONLY_DIAG_SCRIPT)
+    console.log('[textonly-diag]', diag)
+  } catch (e) {
+    console.log('[textonly-diag]', JSON.stringify({ injectFail: String(e) }))
+  }
 }
 
 /** 网页文字随窗口透明度变淡；只改透明度，不动布局。 */
@@ -1506,7 +1579,12 @@ watch(() => settings.autoScrollSpeed, () => {
 })
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible') scheduleLineSnap(200)
+  if (document.visibilityState === 'visible') {
+    scheduleLineSnap(200)
+    // 窗口隐藏期间设置变更的注入可能丢失，重新显示时强制同步一次
+    syncTextOnly()
+    syncWebFade()
+  }
 }
 
 onMounted(() => {

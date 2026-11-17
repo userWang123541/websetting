@@ -1,5 +1,6 @@
 import { app, BrowserWindow, powerMonitor, screen, shell } from 'electron'
 import { execFile } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
@@ -334,6 +335,18 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   })
   win.webContents.on('render-process-gone', () => {
     console.error('[renderer] 渲染进程异常退出', kind)
+  })
+  // 纯文字模式诊断：渲染层打出的 [textonly-diag] 日志落盘，便于排查
+  // 「设置了黑字但页面看不到/颜色不对」一类问题（用户无需特殊操作）
+  win.webContents.on('console-message', (_event, _level, message) => {
+    if (typeof message === 'string' && message.includes('[textonly-diag]')) {
+      try {
+        const line = `${new Date().toISOString()} [${kind}] ${message}\n`
+        fs.appendFileSync(path.join(app.getPath('userData'), 'diag.log'), line)
+      } catch {
+        /* ignore */
+      }
+    }
   })
 
   win.once('ready-to-show', () => {
