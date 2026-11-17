@@ -51,7 +51,7 @@ export function setTrayMenuOpen(open: boolean): void {
  * 与窗口是否聚焦无关 —— 老板键显示窗口后即使没拿到焦点，下一次点击照样能隐藏。
  */
 export function handleOutsideClick(x: number, y: number): void {
-  const trace = process.env.THIEF_CLICK_TRACE === '1'
+  const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
   if (trace) {
     console.log('[click] 收到', { x, y, hideOnBlur: getSettings().hideOnBlur, bossHidden })
   }
@@ -273,7 +273,7 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
       const minW = kind === 'web' ? 80 : 320
       const minH = kind === 'web' ? 40 : 240
       if (bounds.width < minW || bounds.height < minH) {
-        if (process.env.THIEF_CLICK_TRACE === '1') {
+        if (process.env.WEBSETTING_CLICK_TRACE === '1') {
           console.log('[bounds] 尺寸过小不保存', kind, bounds.width, bounds.height)
         }
         return
@@ -306,7 +306,9 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     movable: true,
     skipTaskbar: !isSetting,
     alwaysOnTop: !isSetting && settings.alwaysOnTop,
-    opacity: isSetting ? 1 : clampOpacity(settings.opacity),
+    // 纯文字模式开启时窗口本身不压淡。注意透明窗口的透明度设成 1 会丢失
+    // 分层窗口属性导致透明失效整窗变黑，因此用 0.99 保持透明机制。
+    opacity: isSetting || settings.textOnly ? 0.99 : clampOpacity(settings.opacity),
     show: false,
     webPreferences: {
       preload: PRELOAD_JS,
@@ -340,7 +342,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
         win.show()
         if (isSetting) win.focus()
       })
-      console.log('[thief] 窗口已就绪:', kind)
+      console.log('[websetting] 窗口已就绪:', kind)
     }
   })
 
@@ -397,7 +399,7 @@ export function focusWindow(kind: WindowKind): void {
 export function hideAll(): void {
   // 窗口操作会泵消息，必须摘钩执行，避免钩子回调重入 JS 导致进程崩溃
   withHookSuspended(() => {
-    const trace = process.env.THIEF_CLICK_TRACE === '1'
+    const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
     const t0 = Date.now()
     logTrace('[hide] hideAll begin')
     const settings = getSettings()
@@ -433,7 +435,7 @@ export function hideAll(): void {
 export function showAll(): void {
   // 窗口操作会泵消息，必须摘钩执行（理由同 hideAll）
   withHookSuspended(() => {
-    const trace = process.env.THIEF_CLICK_TRACE === '1'
+    const trace = process.env.WEBSETTING_CLICK_TRACE === '1'
     const t0 = Date.now()
     logTrace('[show] showAll begin')
     // 短免疫期只用于吸收「显示瞬间」的抖动；点击窗口外隐藏由坐标判断，不依赖焦点
@@ -621,7 +623,9 @@ export function destroyAll(): void {
 
 function applyOpacity(): void {
   withHookSuspended(() => {
-    const value = clampOpacity(getSettings().opacity)
+    // 纯文字模式开启时窗口本身不压淡；透明度设成 1 会让透明窗口失效变黑，用 0.99
+    const s = getSettings()
+    const value = s.textOnly ? 0.99 : clampOpacity(s.opacity)
     for (const kind of VIEW_WINDOWS) {
       const win = getWindow(kind)
       if (win) win.setOpacity(value)
@@ -647,7 +651,7 @@ export function applyAutoLaunch(value: boolean): void {
 
 subscribe((next: AppSettings, prev: AppSettings) => {
   broadcast(IPC.settingsChanged, next)
-  if (next.opacity !== prev.opacity) applyOpacity()
+  if (next.opacity !== prev.opacity || next.textOnly !== prev.textOnly) applyOpacity()
   if (next.alwaysOnTop !== prev.alwaysOnTop) applyAlwaysOnTop(next.alwaysOnTop)
   if (next.autoLaunch !== prev.autoLaunch) applyAutoLaunch(next.autoLaunch)
 })

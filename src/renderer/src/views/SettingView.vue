@@ -33,7 +33,17 @@ function onNum(key: keyof AppSettings, event: Event, min: number, max: number): 
 }
 
 function toggle(key: keyof AppSettings): void {
-  set(key, !(settings[key] as unknown as boolean))
+  const value = !(settings[key] as unknown as boolean)
+  // 纯文字模式与网页文字淡化互斥：开一个另一个自动关闭
+  if (key === 'textOnly' && value) {
+    updateSettings({ textOnly: true, unstickHeader: false })
+    return
+  }
+  if (key === 'unstickHeader' && value) {
+    updateSettings({ unstickHeader: true, textOnly: false })
+    return
+  }
+  set(key, value)
 }
 
 const shortcutFields: { key: keyof AppSettings; label: string; hint: string }[] = [
@@ -392,6 +402,49 @@ function reset(): void {
           </div>
 
           <div class="card">
+            <p class="section-title">纯文字模式</p>
+            <div class="row">
+              <span class="label">启用</span>
+              <div class="control">
+                <div class="switch" :class="{ on: settings.textOnly }" @click="toggle('textOnly')" />
+                <span class="hint">开启后按下面设置处理网页</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">处理模式</span>
+              <div class="control">
+                <select :value="settings.textOnlyMode" @change="onStr('textOnlyMode', $event)">
+                  <option value="removeBg">去背景</option>
+                  <option value="textOnly">只留文字</option>
+                </select>
+                <span class="hint">去背景：保留排版只去掉底色；只留文字：隐藏图片视频只显示文字（普通网页有效）</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">文字颜色</span>
+              <div class="control">
+                <input type="color" :value="settings.textOnlyColor" style="width: 44px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer" @input="onStr('textOnlyColor', $event)" />
+                <span class="hint">点色块选择颜色</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">文字透明度</span>
+              <div class="control">
+                <input type="range" min="0" max="100" step="1" :value="settings.textOnlyOpacity" @input="onNum('textOnlyOpacity', $event, 0, 100)" />
+                <span class="value">{{ settings.textOnlyOpacity }}%</span>
+                <span class="hint">0 完全透明，100 不透明</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">文字描边</span>
+              <div class="control">
+                <div class="switch" :class="{ on: settings.textOnlyOutline }" @click="toggle('textOnlyOutline')" />
+                <span class="hint">给文字加对比色描边，颜色按字色自动取反（亮字配黑边、暗字配白边），任何背景都清晰</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
             <p class="section-title">常用网址（{{ settings.bookmarks.length }}）</p>
             <div v-for="(item, index) in settings.bookmarks" :key="index" class="row">
               <span class="label">{{ index + 1 }}</span>
@@ -529,7 +582,7 @@ function reset(): void {
           <div class="card">
             <p class="section-title">已移除</p>
             <div class="row stack">
-              <span class="hint">其余内容窗口及其设置项、文件读取与字体枚举模块。裁剪前的完整源码备份在 D:\Me\thief-replica-backup-20261110.zip。</span>
+              <span class="hint">其余内容窗口及其设置项、文件读取与字体枚举模块。裁剪前的完整源码备份在 D:\Me\websetting-backup-20261110.zip。</span>
             </div>
           </div>
         </template>

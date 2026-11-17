@@ -28,7 +28,10 @@ export function registerIpc(): void {
 
   ipcMain.handle(IPC.setOpacity, (event, value: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win && !win.isDestroyed()) withHookSuspended(() => win.setOpacity(clampOpacity(value)))
+    if (win && !win.isDestroyed()) {
+      // 纯文字模式开启时窗口本身不压淡；透明度 1 会让透明窗口失效变黑，用 0.99
+      withHookSuspended(() => win.setOpacity(getSettings().textOnly ? 0.99 : clampOpacity(value)))
+    }
   })
   ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close' | 'minimize') => {
     const win = BrowserWindow.fromWebContents(event.sender)

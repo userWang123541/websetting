@@ -38,10 +38,10 @@ if (!app.requestSingleInstanceLock()) {
     createTray()
     createWindow('setting')
 
-    // 可选自检：THIEF_SELFTEST=1 npm start，打开网页窗口并核验状态后自动退出。
-    if (process.env.THIEF_SELFTEST === '1') {
+    // 可选自检：WEBSETTING_SELFTEST=1 npm start，打开网页窗口并核验状态后自动退出。
+    if (process.env.WEBSETTING_SELFTEST === '1') {
       const root = app.getAppPath()
-      const holdSeconds = Math.max(6, Number(process.env.THIEF_SELFTEST_HOLD ?? 12))
+      const holdSeconds = Math.max(6, Number(process.env.WEBSETTING_SELFTEST_HOLD ?? 12))
       const originalOpacity = getSettings().opacity
       for (const kind of VIEW_WINDOWS) createWindow(kind)
 
@@ -65,13 +65,13 @@ if (!app.requestSingleInstanceLock()) {
           '注册状态:',
           globalShortcut.isRegistered(normalizeAccelerator(focusKey))
         )
-        if (process.env.THIEF_SELFTEST_BOSS === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_BOSS === '1' && win) {
           hideAll()
           console.log('[selftest] 窗口显隐逻辑（直接调用）隐藏后可见:', win.isVisible())
           showAll()
           console.log('[selftest] 窗口显隐逻辑（直接调用）显示后可见:', win.isVisible())
         }
-        if (process.env.THIEF_SELFTEST_FOCUS === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_FOCUS === '1' && win) {
           hideAll()
           restoreFocus(false)
           console.log('[selftest] 恢复焦点后可见:', win.isVisible(), '聚焦:', win.isFocused())
@@ -121,7 +121,7 @@ if (!app.requestSingleInstanceLock()) {
             console.warn('[selftest] 网页焦点验证失败', error)
           }
         }
-        if (process.env.THIEF_SELFTEST_WINDOW === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_WINDOW === '1' && win) {
           await new Promise((resolve) => setTimeout(resolve, 900))
           try {
             const id = await win.webContents.executeJavaScript(
@@ -157,7 +157,7 @@ if (!app.requestSingleInstanceLock()) {
           )
           console.log('[selftest] 点击窗口外隐藏需真实鼠标点击，见外部验证（程序内 blur 无法模拟）')
         }
-        if (process.env.THIEF_SELFTEST_CURSOR === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_CURSOR === '1' && win) {
           const before = await getCursorPosition()
           restoreFocus(true)
           await new Promise((resolve) => setTimeout(resolve, 1400))
@@ -197,7 +197,7 @@ if (!app.requestSingleInstanceLock()) {
           `)
           console.log('[selftest] 窗口层状态:', inspect)
         }
-        if (process.env.THIEF_SELFTEST_TOOLBAR === '1') {
+        if (process.env.WEBSETTING_SELFTEST_TOOLBAR === '1') {
           await win?.webContents.executeJavaScript(`
             (function () {
               const el = document.querySelector('.toolbar-handle');
@@ -218,7 +218,7 @@ if (!app.requestSingleInstanceLock()) {
           console.log('[selftest] 把手交互后窗口位置:', after ? `${after.x},${after.y}` : 'n/a')
           await new Promise((resolve) => setTimeout(resolve, 450))
         }
-        if (process.env.THIEF_SELFTEST_RESIZE === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_RESIZE === '1' && win) {
           showAll()
           await new Promise((resolve) => setTimeout(resolve, 400))
           const before = win.getBounds()
@@ -263,7 +263,7 @@ if (!app.requestSingleInstanceLock()) {
             console.warn('[selftest] 截图失败', kind, error)
           }
         }
-        if (process.env.THIEF_SELFTEST_CLICK === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_CLICK === '1' && win) {
           await new Promise((resolve) => setTimeout(resolve, 600))
           console.log('[selftest] 鼠标钩子:', isMouseHookActive() ? 'active' : 'inactive')
           showAll()
@@ -284,7 +284,7 @@ if (!app.requestSingleInstanceLock()) {
             win.isVisible()
           )
         }
-        if (process.env.THIEF_SELFTEST_INPUT === '1' && win) {
+        if (process.env.WEBSETTING_SELFTEST_INPUT === '1' && win) {
           // 分层输入定位：guest 页面挂 mousedown 计数器，先 OS 真实点击（外部注入），
           // 再 Chromium sendInputEvent 注入，对比 guest.__c 计数即可判断断在哪一层。
           showAll()
@@ -343,7 +343,7 @@ if (!app.requestSingleInstanceLock()) {
                    }, true); "host-hooked"`
                 )
                 .catch(() => {})
-              const holdSec = Math.max(30, Number(process.env.THIEF_SELFTEST_HOLD ?? 60))
+              const holdSec = Math.max(30, Number(process.env.WEBSETTING_SELFTEST_HOLD ?? 60))
               const monitor = setInterval(() => {
                 win.webContents
                   .executeJavaScript(
@@ -378,7 +378,7 @@ if (!app.requestSingleInstanceLock()) {
           }
         }
         // 放在最后：会销毁并重建窗口，避免影响上面的检查
-        if (process.env.THIEF_SELFTEST_TOGGLE === '1') {
+        if (process.env.WEBSETTING_SELFTEST_TOGGLE === '1') {
           showAll()
           await new Promise((resolve) => setTimeout(resolve, 1700))
           console.log('[selftest] 起始可见:', getWindow('web')?.isVisible())
@@ -406,18 +406,18 @@ if (!app.requestSingleInstanceLock()) {
       }, holdSeconds * 1000)
     }
 
-    console.log('[thief] 启动完成，版本', app.getVersion())
+    console.log('[websetting] 启动完成，版本', app.getVersion())
 
-    // 主线程心跳：THIEF_HEARTBEAT=1 时每 250ms 打一行时间戳。
+    // 主线程心跳：WEBSETTING_HEARTBEAT=1 时每 250ms 打一行时间戳。
     // 分析日志里相邻 beat 的间隔即可定位「主线程停滞」发生的时间与时长。
-    if (process.env.THIEF_HEARTBEAT === '1') {
+    if (process.env.WEBSETTING_HEARTBEAT === '1') {
       setInterval(() => console.log('[beat]', Date.now()), 250)
     }
 
-    // 主线程冻结模拟：THIEF_SELFTEST_BLOCK_MS=15000 npm start → 启动 5 秒后
+    // 主线程冻结模拟：WEBSETTING_SELFTEST_BLOCK_MS=15000 npm start → 启动 5 秒后
     // 主线程忙等 15 秒。修复验证点：主线程挂死期间，助手钩子回调不写管道
     // （事件压内存队列），系统鼠标必须全程流畅；恢复后 Alt+/ 仍能唤回窗口。
-    const blockMs = Number(process.env.THIEF_SELFTEST_BLOCK_MS || 0)
+    const blockMs = Number(process.env.WEBSETTING_SELFTEST_BLOCK_MS || 0)
     if (blockMs > 0) {
       setTimeout(() => {
         console.log('[selftest-block] 主线程开始忙等', blockMs, 'ms（此刻起可注入真实/合成鼠标按键）')

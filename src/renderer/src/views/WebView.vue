@@ -44,7 +44,7 @@ const WEB_FADE_OFF = `
 // 隐藏网页自身滚动条（右侧滑动条），不改网页布局
 const WEB_HIDE_SCROLLBAR = `
 (function () {
-  var id = '__thief_hide_scrollbar';
+  var id = '__websetting_hide_scrollbar';
   var style = document.getElementById(id);
   if (!style) {
     style = document.createElement('style');
@@ -56,6 +56,202 @@ const WEB_HIDE_SCROLLBAR = `
 })()
 `
 
+// ---- 纯文字模式 ----
+// 普通网页：透明所有背景（含 html/body，透出桌面）、统一文字颜色/透明度；
+// 只留文字模式再隐藏图片视频等元素。canvas 不在 CSS 里隐藏，交给覆盖层脚本。
+const TEXT_ONLY_STYLE_SCRIPT = `
+(function (p) {
+  var id = '__websetting_text_only_style';
+  var old = document.getElementById(id);
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+  if (!p.enabled) return 1;
+  var c = 'rgba(' + p.colorRgb[0] + ',' + p.colorRgb[1] + ',' + p.colorRgb[2] + ',' + p.opacity + ')';
+  // 描边色由主进程按字色亮度取反传入；八向 1px + 一圈柔化，任何背景上都清晰
+  var ts = 'none';
+  if (p.outline) {
+    var e = 'rgba(' + p.outlineRgb[0] + ',' + p.outlineRgb[1] + ',' + p.outlineRgb[2] + ',0.9)';
+    ts = '1px 1px 0 ' + e + ',-1px -1px 0 ' + e + ',1px -1px 0 ' + e + ',-1px 1px 0 ' + e + ',' +
+         '0 1px 0 ' + e + ',0 -1px 0 ' + e + ',1px 0 0 ' + e + ',-1px 0 0 ' + e + ',0 0 2px ' + e;
+  }
+  var css = 'html,body{background:transparent!important}' +
+    '*,*::before,*::after{background-color:transparent!important;background-image:none!important;' +
+    'box-shadow:none!important;text-shadow:' + ts + '!important;color:' + c + '!important;' +
+    '-webkit-text-fill-color:' + c + '!important}';
+  if (p.mode === 'textOnly') {
+    css += 'img,video,svg,picture,object,embed,iframe,figure{' +
+      'display:none!important}';
+  }
+  var s = document.createElement('style');
+  s.id = id;
+  s.textContent = css;
+  (document.head || document.documentElement).appendChild(s);
+  return 1;
+})(__PARAMS__)
+`
+
+// 画布页面：给每个正文 canvas 盖一层透明 canvas，把「与背景色差异大」的像素
+// 重着色成目标文字色，背景像素置为全透明。只有成功读到像素时才隐藏原 canvas；
+// 读不到（跨域图片污染 / WebGL）就保持原样，绝不把页面藏成空白。
+const TEXT_ONLY_CANVAS_SCRIPT = `
+(function (p) {
+  var G = window.__websetting_text_canvas;
+  if (!G) G = window.__websetting_text_canvas = { timer: 0, overlays: [], params: null, scrollBound: false };
+  function clearOne(ov) {
+    try {
+      if (ov.__src && ov.__src.__wsOpacity !== undefined) {
+        ov.__src.style.opacity = ov.__src.__wsOpacity;
+        delete ov.__src.__wsOpacity;
+      }
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+    } catch (e) {}
+  }
+  function clear() {
+    for (var i = 0; i < G.overlays.length; i++) clearOne(G.overlays[i]);
+    G.overlays = [];
+  }
+  function onScroll() {
+    for (var i = 0; i < G.overlays.length; i++) {
+      var ov = G.overlays[i];
+      if (ov.__src) place(ov.__src, ov);
+    }
+  }
+  function stop() {
+    if (G.timer) clearInterval(G.timer);
+    G.timer = 0;
+    if (G.scrollBound) {
+      window.removeEventListener('scroll', onScroll, true);
+      G.scrollBound = false;
+    }
+    clear();
+  }
+  function place(c, ov) {
+    var r = c.getBoundingClientRect();
+    ov.style.left = r.left + 'px';
+    ov.style.top = r.top + 'px';
+    ov.style.width = r.width + 'px';
+    ov.style.height = r.height + 'px';
+  }
+  function candidates() {
+    var out = [], list = document.querySelectorAll('canvas');
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      // 小条窗口下正文画布可能只有几十像素高，门槛放低；检测失败有安全阀兜底
+      if (c.width < 150 || c.height < 40) continue;
+      var r = c.getBoundingClientRect();
+      if (r.width < 100 || r.height < 30 || r.bottom < 0 || r.top > window.innerHeight + 200) continue;
+      out.push(c);
+    }
+    return out;
+  }
+  // 亮度直方图取众数当背景亮度：正文画布背景像素占比最大，比采样四角稳得多
+  function detectBg(d) {
+    var buckets = [];
+    for (var k = 0; k < 32; k++) buckets[k] = 0;
+    var total = d.length / 4;
+    var stepPx = Math.max(1, Math.floor(total / 8000));
+    for (var i = 0; i < d.length; i += stepPx * 4) {
+      var lum = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+      buckets[Math.min(31, Math.floor(lum / 8))]++;
+    }
+    var best = 0;
+    for (var b = 1; b < 32; b++) if (buckets[b] > buckets[best]) best = b;
+    return best * 8 + 4;
+  }
+  function draw(c, ov) {
+    var ctx;
+    try { ctx = c.getContext('2d', { willReadFrequently: true }); } catch (e) { return false; }
+    if (!ctx) return false;
+    var w = c.width, h = c.height, img;
+    try { img = ctx.getImageData(0, 0, w, h); } catch (e) { return false; }
+    var d = img.data;
+    var p = G.params;
+    var bg = detectBg(d);
+    var darkBg = bg < 128;
+    var tr = p.colorRgb[0], tg = p.colorRgb[1], tb = p.colorRgb[2], ta = p.opacity*255;
+    var textCount = 0, total = d.length / 4;
+    for (var i = 0; i < d.length; i += 4) {
+      var lum = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+      var diff = darkBg ? lum-bg : bg-lum;
+      var f = diff/90;
+      if (f > 1) f = 1;
+      if (f < 0.06) { d[i+3] = 0; continue; }
+      textCount++;
+      d[i] = tr; d[i+1] = tg; d[i+2] = tb; d[i+3] = ta*f;
+    }
+    // 安全阀：被当「文字」的像素超过一半，说明背景检测被内容带偏（映射反转），
+    // 此时 d 只是本地副本，直接放弃、不写回，页面保持原样
+    if (textCount / total > 0.55) return false;
+    // 描边：给透明像素做一圈邻域检测，紧挨文字像素的染成对比色（桌面歌词式描边）
+    if (p.outline) {
+      var snap = new Uint8ClampedArray(d);
+      var er = p.outlineRgb[0], eg = p.outlineRgb[1], eb = p.outlineRgb[2], ea = 230;
+      for (var yy = 0; yy < h; yy++) {
+        for (var xx = 0; xx < w; xx++) {
+          var i4 = (yy*w+xx)*4;
+          if (snap[i4+3] !== 0) continue;
+          var hit = false;
+          for (var dy = -1; dy <= 1 && !hit; dy++) {
+            for (var dx = -1; dx <= 1 && !hit; dx++) {
+              var nx = xx+dx, ny = yy+dy;
+              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+              if (snap[(ny*w+nx)*4+3] !== 0) hit = true;
+            }
+          }
+          if (hit) { d[i4] = er; d[i4+1] = eg; d[i4+2] = eb; d[i4+3] = ea; }
+        }
+      }
+    }
+    if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
+    var octx = ov.getContext('2d');
+    if (!octx) return false;
+    try { octx.putImageData(img, 0, 0); } catch (e) { return false; }
+    place(c, ov);
+    return true;
+  }
+  function run() {
+    var list = candidates();
+    G.overlays = G.overlays.filter(function (o) {
+      if (o.__src && o.__src.isConnected && list.indexOf(o.__src) >= 0) return true;
+      clearOne(o);
+      return false;
+    });
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i], ov = null;
+      for (var j = 0; j < G.overlays.length; j++) if (G.overlays[j].__src === c) { ov = G.overlays[j]; break; }
+      if (!ov) {
+        ov = document.createElement('canvas');
+        ov.style.position = 'fixed';
+        ov.style.pointerEvents = 'none';
+        ov.style.zIndex = '2147483000';
+        ov.style.opacity = '0';
+        ov.__src = c;
+        (document.body || document.documentElement).appendChild(ov);
+        G.overlays.push(ov);
+      }
+      if (draw(c, ov)) {
+        if (c.__wsOpacity === undefined) { c.__wsOpacity = c.style.opacity; }
+        c.style.opacity = '0';
+        ov.style.opacity = '1';
+      } else {
+        clearOne(ov);
+        G.overlays.splice(G.overlays.indexOf(ov), 1);
+      }
+    }
+  }
+  if (p.cmd === 'stop') { stop(); return 1; }
+  G.params = p;
+  if (!G.scrollBound) {
+    window.addEventListener('scroll', onScroll, true);
+    G.scrollBound = true;
+  }
+  if (!G.timer) {
+    run();
+    G.timer = setInterval(run, 600);
+  }
+  return 1;
+})(__PARAMS__)
+`
+
 /**
  * 自动播放：在网页里用 requestAnimationFrame 匀速滚动。
  * 微信读书等站点可能滚动 document，也可能滚动内部容器；这里优先找视口内
@@ -64,9 +260,9 @@ const WEB_HIDE_SCROLLBAR = `
  */
 const AUTO_SCROLL_SCRIPT = `
 (function (cmd) {
-  var S = window.__thiefAutoScroll;
+  var S = window.__websettingAutoScroll;
   if (!S) {
-    S = window.__thiefAutoScroll = {
+    S = window.__websettingAutoScroll = {
       running: false,
       speedPx: 24,
       raf: 0,
@@ -165,6 +361,8 @@ const AUTO_SCROLL_SCRIPT = `
 
 /** 行高测不到时的兜底值（CSS px），避免速度算成 0。 */
 const AUTO_SCROLL_FALLBACK_LINE = 24
+/** 行高上限（CSS px）：测出比这还大的"行"多半是图片/整段被当成一行，会让速度爆表瞬间滚到底。 */
+const AUTO_SCROLL_MAX_LINE = 100
 const AUTO_SCROLL_POLL_MS = 1200
 
 interface AutoScrollStatus {
@@ -393,6 +591,9 @@ const LINE_SCRIPT = `
       for (var i = 0; i < rects.length; i++) {
         var r = rects[i];
         if (r.height < 6 || r.width < 2) continue;
+        // 只认真正落在视口内的行：否则可能拿到视口外很远的矩形当"最靠上的行"，
+        // 对齐位移爆表，一步把整章滚到末尾
+        if (r.top > vh || r.bottom < 0) continue;
         var d = Math.abs((r.top + r.bottom) / 2 - y);
         if (!best || d < best.d) best = { top: r.top, height: r.height, d: d };
       }
@@ -413,6 +614,18 @@ const LINE_SCRIPT = `
     }
   }
 
+  // 固定/粘性元素（顶栏、悬浮条）不随滚动移动，拿它对齐永远对不齐，
+  // 结果是每轮轮询都再滚一格，整页一路滚到章节末尾
+  function isFixedEl(el) {
+    for (var e = el; e && e.nodeType === 1 && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      try {
+        var st = window.getComputedStyle(e);
+        if (st.position === 'fixed' || st.position === 'sticky') return true;
+      } catch (err) {}
+    }
+    return false;
+  }
+
   // 在元素内部找可见文本行：阅读器常用透明蒙层接管点击，caret 会命中蒙层而拿不到文字
   function textLineIn(el, y) {
     try {
@@ -425,6 +638,7 @@ const LINE_SCRIPT = `
         if (!node) break;
         visited++;
         if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        if (node.parentElement && isFixedEl(node.parentElement)) continue;
         var line = lineFromRects(node, y);
         if (line) {
           var d = Math.abs(line.top + line.height / 2 - y);
@@ -457,10 +671,13 @@ const LINE_SCRIPT = `
       }
       var node = caret && caret.startContainer;
       if (node && node.nodeType === 3) {
-        var line = lineFromRects(node, y);
-        if (line) {
-          line.label = labelOf(node);
-          return line;
+        var pEl = node.parentElement;
+        if (pEl && !isFixedEl(pEl)) {
+          var line = lineFromRects(node, y);
+          if (line) {
+            line.label = labelOf(node);
+            return line;
+          }
         }
       }
     } catch (e) {
@@ -472,6 +689,7 @@ const LINE_SCRIPT = `
         var host = stack[i];
         if (!host || host.nodeType !== 1) continue;
         if (host === document.body || host === document.documentElement) continue;
+        if (isFixedEl(host)) continue;
         var found = textLineIn(host, y);
         if (found) return found;
       }
@@ -509,6 +727,7 @@ const LINE_SCRIPT = `
         if (!node) break;
         seenNodes++;
         if (!node.nodeValue || !node.nodeValue.trim() || !node.parentElement) continue;
+        if (isFixedEl(node.parentElement)) continue;
         var box = node.parentElement.getBoundingClientRect();
         if (box.bottom < 0 || box.top > vh) continue;
         var range = document.createRange();
@@ -603,6 +822,9 @@ let lineSnapLastScrollY = Number.NaN
 /** 上一次按像素对齐时的 scrollY（避免同一位置反复截屏） */
 let lineSnapPixelY = Number.NaN
 let lineSnapFailStreak = 0
+/** 连续吸附计数与预期落点：防「永远对不齐就每轮再滚一格」把整页滚到章节末尾（固定顶栏导致） */
+let lineSnapChaseStreak = 0
+let lineSnapExpectedY = Number.NaN
 let lineSnapNoteAt = 0
 let lineSnapNote = ''
 
@@ -731,11 +953,15 @@ async function measureLineByPixels(el: WebviewElement, viewportCss: number): Pro
   const cssPerPx = viewportCss / h
   const top = bands[0]
   const topHeight = top.bottom - top.top
+  // 行高守卫：顶块比常规行大得多（图片/合并块）时退回常规行高，
+  // 且结果不超过上限——否则自动播放速度爆表，整页一两秒就冲到底。
+  const lineOf = (px: number): number =>
+    Math.min((px > typical * 1.6 ? typical : px) * cssPerPx, AUTO_SCROLL_MAX_LINE)
   if (top.top > 1) {
     // 顶部有留白，把第一块贴到顶
     return {
       delta: top.top * cssPerPx,
-      lineHeight: topHeight * cssPerPx,
+      lineHeight: lineOf(topHeight),
       bands: bands.length,
       topPx: top.top,
       imgHeight: h
@@ -749,7 +975,7 @@ async function measureLineByPixels(el: WebviewElement, viewportCss: number): Pro
     return next
       ? {
           delta: next.top * cssPerPx,
-          lineHeight: typical * cssPerPx,
+          lineHeight: lineOf(typical),
           bands: bands.length,
           topPx: next.top,
           imgHeight: h
@@ -757,7 +983,7 @@ async function measureLineByPixels(el: WebviewElement, viewportCss: number): Pro
       : null
   }
   // 顶部已经是一整行
-  return { delta: 0, lineHeight: topHeight * cssPerPx, bands: bands.length, topPx: 0, imgHeight: h }
+  return { delta: 0, lineHeight: lineOf(topHeight), bands: bands.length, topPx: 0, imgHeight: h }
 }
 
 async function runLineSnap(): Promise<void> {
@@ -782,6 +1008,11 @@ async function runLineSnap(): Promise<void> {
     const domLine = Number.isFinite(first.lineHeight) && first.lineHeight > 0
     // 正在滚动时先不动，等停下来再对齐，避免和滚轮抢滚动位置
     if (Number.isFinite(lineSnapLastScrollY) && Math.abs(first.scrollY - lineSnapLastScrollY) > 0.5) {
+      // 位置变化若不是我们上一轮吸附滚出来的（用户/网页自己滚了），解除连滚保护
+      if (Number.isFinite(lineSnapExpectedY) && Math.abs(first.scrollY - lineSnapExpectedY) > 0.5) {
+        lineSnapChaseStreak = 0
+        lineSnapExpectedY = Number.NaN
+      }
       lineSnapLastScrollY = first.scrollY
       return
     }
@@ -798,13 +1029,20 @@ async function runLineSnap(): Promise<void> {
       }
       if (px.delta < 1.2) {
         lineSnapPixelY = first.scrollY
+        lineSnapChaseStreak = 0
         noteLineSnap(`pixel ok line=${px.lineHeight.toFixed(1)} bands=${px.bands} top=${px.topPx}`)
+        return
+      }
+      if (lineSnapChaseStreak >= 4) {
+        noteLineSnap('chase guard stop', true)
         return
       }
       const moved = await measureLine(el, px.delta)
       if (moved && Math.abs(moved.scrollY - first.scrollY) > 0.5) {
         lineSnapPixelY = moved.scrollY
         lineSnapLastScrollY = moved.scrollY
+        lineSnapChaseStreak += 1
+        lineSnapExpectedY = moved.scrollY
         noteLineSnap(
           `pixel scroll ${first.scrollY.toFixed(1)} -> ${moved.scrollY.toFixed(1)} d=${px.delta.toFixed(1)} line=${px.lineHeight.toFixed(1)} bands=${px.bands} top=${px.topPx}/${px.imgHeight}`,
           true
@@ -824,6 +1062,7 @@ async function runLineSnap(): Promise<void> {
         `gate: vh=${first.viewport.toFixed(1)} line=${first.lineHeight.toFixed(1)} win=${window.innerHeight}`
       )
       lineSnapFailStreak = 0
+      lineSnapChaseStreak = 0
       return
     }
     noteLineSnap(
@@ -832,7 +1071,13 @@ async function runLineSnap(): Promise<void> {
 
     // 把最靠上的文字行顶边贴到视口顶部（只滚网页，不动窗口大小/位置）
     if (Math.abs(first.lineTop) > 0.75) {
-      const applied = await measureLine(el, first.lineTop)
+      if (lineSnapChaseStreak >= 4) {
+        noteLineSnap('chase guard stop', true)
+        return
+      }
+      // 单次吸附位移不允许超过一个视口高度：测量再离谱也不能一步滚过整章
+      const snapDelta = Math.max(-first.viewport, Math.min(first.lineTop, first.viewport))
+      const applied = await measureLine(el, snapDelta)
       if (!applied) return
       if (Math.abs(applied.scrollY - first.scrollY) < 0.5) {
         // 滚不动一般是到了文档尽头（滚动被钳制），不算失败，下次继续尝试对齐
@@ -841,10 +1086,16 @@ async function runLineSnap(): Promise<void> {
       } else {
         lineSnapFailStreak = 0
         lineSnapLastScrollY = applied.scrollY
-        noteLineSnap(`scroll ${first.scrollY.toFixed(1)} -> ${applied.scrollY.toFixed(1)}`, true)
+        lineSnapChaseStreak += 1
+        lineSnapExpectedY = applied.scrollY
+        noteLineSnap(
+          `scroll ${first.scrollY.toFixed(1)} -> ${applied.scrollY.toFixed(1)} d=${snapDelta.toFixed(1)} say="${first.label || ''}"`,
+          true
+        )
       }
     } else {
       lineSnapFailStreak = 0
+      lineSnapChaseStreak = 0
     }
   } finally {
     lineSnapBusy = false
@@ -898,19 +1149,23 @@ async function sendAutoScroll(cmd: Record<string, unknown>): Promise<AutoScrollS
 async function refreshAutoScrollSpeed(): Promise<void> {
   const el = webview.value
   if (!el) return
+  let source = ''
   try {
     const dom = await measureLine(el, null)
-    if (dom && Number.isFinite(dom.lineHeight) && dom.lineHeight > 6) {
+    if (dom && Number.isFinite(dom.lineHeight) && dom.lineHeight > 6 && dom.lineHeight <= AUTO_SCROLL_MAX_LINE) {
       autoScrollLineHeight = dom.lineHeight
+      source = 'dom'
     } else {
       const px = await measureLineByPixels(el, dom?.viewport || window.innerHeight || 600)
-      if (px && Number.isFinite(px.lineHeight) && px.lineHeight > 6) {
+      if (px && Number.isFinite(px.lineHeight) && px.lineHeight > 6 && px.lineHeight <= AUTO_SCROLL_MAX_LINE) {
         autoScrollLineHeight = px.lineHeight
+        source = 'px'
       }
     }
   } catch {
     /* 页面未就绪时用兜底行高 */
   }
+  window.api.debugLog(`[autoscroll] lineHeight=${autoScrollLineHeight.toFixed(1)} src=${source || 'keep'}`)
   await sendAutoScroll({ type: 'speed', speedPx: settings.autoScrollSpeed * autoScrollLineHeight })
 }
 
@@ -965,6 +1220,26 @@ function onUaChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value === 'mobile' ? 'mobile' : 'desktop'
   updateSettings({ userAgent: value })
   flash(value === 'mobile' ? '已切换为移动版 UA' : '已切换为桌面版 UA')
+}
+
+function onTextOnlyModeChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  updateSettings({ textOnlyMode: value === 'textOnly' ? 'textOnly' : 'removeBg' })
+}
+
+/** 工具条上的纯文字开关；与「网页文字淡化」互斥，开启时自动关掉对方。 */
+function toggleTextOnly(): void {
+  const next = !settings.textOnly
+  updateSettings(next ? { textOnly: true, unstickHeader: false } : { textOnly: false })
+}
+
+function onTextOnlyColorInput(event: Event): void {
+  updateSettings({ textOnlyColor: (event.target as HTMLInputElement).value })
+}
+
+function onTextOnlyOpacityInput(event: Event): void {
+  const value = Math.min(100, Math.max(0, Number((event.target as HTMLInputElement).value)))
+  updateSettings({ textOnlyOpacity: value })
 }
 
 function onBookmarkSelect(event: Event): void {
@@ -1087,6 +1362,36 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+/** 把纯文字模式的样式与画布覆盖层同步到网页；关闭时两条脚本各自清理还原。 */
+function syncTextOnly(): void {
+  const el = webview.value
+  if (!el || typeof el.executeJavaScript !== 'function') return
+  const enabled = settings.textOnly
+  const [r, g, b] = hexToRgb(settings.textOnlyColor)
+  // 描边色按字色亮度自动取反：亮字配黑边、暗字配白边
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b
+  const payload = JSON.stringify({
+    enabled,
+    cmd: enabled ? 'apply' : 'stop',
+    mode: settings.textOnlyMode,
+    colorRgb: [r, g, b],
+    opacity: Math.min(1, Math.max(0, settings.textOnlyOpacity)) / 100,
+    outline: settings.textOnlyOutline,
+    outlineRgb: lum > 128 ? [0, 0, 0] : [255, 255, 255]
+  })
+  el.executeJavaScript(TEXT_ONLY_STYLE_SCRIPT.replace('__PARAMS__', payload)).catch(() => {
+    /* 网页尚未就绪时忽略，下次 dom-ready 会重试 */
+  })
+  el.executeJavaScript(TEXT_ONLY_CANVAS_SCRIPT.replace('__PARAMS__', payload)).catch(() => {
+    /* 网页尚未就绪时忽略 */
+  })
+}
+
 /** 网页文字随窗口透明度变淡；只改透明度，不动布局。 */
 function fadeForCurrent(): number {
   const strength = Math.min(100, Math.max(0, Number(settings.textFadeStrength) || 0)) / 100
@@ -1119,8 +1424,11 @@ function hideWebScrollbar(): void {
 function onDomReady(): void {
   applyZoom()
   syncWebFade()
+  syncTextOnly()
   hideWebScrollbar()
   lineSnapFailStreak = 0
+  lineSnapChaseStreak = 0
+  lineSnapExpectedY = Number.NaN
   lineSnapLastScrollY = Number.NaN
   lineSnapPixelY = Number.NaN
   scheduleLineSnap(250)
@@ -1155,6 +1463,12 @@ watch(() => settings.userAgent, () => {
 watch(() => settings.unstickHeader, () => syncWebFade())
 watch(() => settings.opacity, () => syncWebFade())
 watch(() => settings.textFadeStrength, () => syncWebFade())
+
+watch(
+  () => [settings.textOnly, settings.textOnlyMode, settings.textOnlyColor, settings.textOnlyOpacity, settings.textOnlyOutline] as const,
+  () => syncTextOnly()
+)
+watch(() => settings.textOnly, () => syncWebFade())
 
 // 整行显示开关：关掉立即停止轮询，开启后马上校准一次
 watch(
@@ -1221,7 +1535,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="win" style="background: rgba(247, 248, 252, 0.97); position: relative">
+  <div
+    class="win"
+    :style="{
+      background: settings.textOnly ? 'transparent' : 'rgba(247, 248, 252, 0.97)',
+      position: 'relative'
+    }"
+  >
     <!-- 左上角按钮：收起时点开工具条、可按住拖动窗口；展开时只点击收起工具条 -->
     <button
       class="toolbar-handle no-drag"
@@ -1283,6 +1603,54 @@ onUnmounted(() => {
           class="no-drag toolbar-row"
           style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94); font-size: 11px; color: #6c7488"
         >
+          <span style="white-space: nowrap">纯文字</span>
+          <div
+            class="switch"
+            :class="{ on: settings.textOnly }"
+            title="开启后隐藏背景只显示文字"
+            @click="toggleTextOnly"
+          />
+          <select
+            style="width: 92px; flex: 0 0 92px; height: 24px"
+            title="纯文字模式的处理方式"
+            :value="settings.textOnlyMode"
+            @change="onTextOnlyModeChange"
+          >
+            <option value="removeBg">去背景</option>
+            <option value="textOnly">只留文字</option>
+          </select>
+          <input
+            type="color"
+            :value="settings.textOnlyColor"
+            title="字色"
+            style="width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer"
+            @input="onTextOnlyColorInput"
+          />
+          <span style="white-space: nowrap">字透</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="settings.textOnlyOpacity"
+            style="width: 80px; flex: 0 0 80px"
+            title="文字透明度"
+            @input="onTextOnlyOpacityInput"
+          />
+          <span style="min-width: 30px; font-variant-numeric: tabular-nums">{{ settings.textOnlyOpacity }}%</span>
+          <span style="white-space: nowrap">描边</span>
+          <div
+            class="switch"
+            :class="{ on: settings.textOnlyOutline }"
+            title="文字加对比色描边，任何背景都清晰"
+            @click="updateSettings({ textOnlyOutline: !settings.textOnlyOutline })"
+          />
+        </div>
+
+        <div
+          class="no-drag toolbar-row"
+          style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94); font-size: 11px; color: #6c7488"
+        >
           <span style="white-space: nowrap">窗口透明度</span>
           <input
             type="range"
@@ -1335,7 +1703,12 @@ onUnmounted(() => {
         :src="settings.webUrl"
         :useragent="userAgent"
         allowpopups
-        style="flex: 1; width: 100%; min-height: 0; background: #fff"
+        :style="{
+          flex: 1,
+          width: '100%',
+          minHeight: 0,
+          background: settings.textOnly ? 'transparent' : '#fff'
+        }"
         @dom-ready="onDomReady"
         @did-navigate="onNavigated"
         @did-fail-load="onLoadFail"

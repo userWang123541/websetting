@@ -300,7 +300,7 @@ function startHelper(): void {
           if (m) {
             try {
               const dip = screen.screenToDipPoint({ x: Number(m[1]), y: Number(m[2]) })
-              if (process.env.THIEF_CLICK_TRACE === '1') {
+              if (process.env.WEBSETTING_CLICK_TRACE === '1') {
                 console.log('[mousehook] click 物理', m[1] + ',' + m[2], '→ DIP', dip.x, dip.y)
               }
               // 铁律级防御：这次点击还在系统输入路由中（LL 钩子放行后才会送达

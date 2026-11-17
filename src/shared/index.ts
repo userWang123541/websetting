@@ -29,6 +29,16 @@ export interface AppSettings {
   userAgent: 'desktop' | 'mobile'
   unstickHeader: boolean
   textFadeStrength: number
+  /** 纯文字模式总开关 */
+  textOnly: boolean
+  /** 纯文字模式的处理方式 */
+  textOnlyMode: 'removeBg' | 'textOnly'
+  /** 纯文字模式的文字颜色（#rrggbb） */
+  textOnlyColor: string
+  /** 纯文字模式的文字透明度（0-100） */
+  textOnlyOpacity: number
+  /** 纯文字模式的文字描边：颜色按字色亮度自动取反，任何背景都清晰 */
+  textOnlyOutline: boolean
   /** 小条模式整行显示：滚动吸附 + 自动把可视高度调成正好一行 */
   lineSnap: boolean
   /** 自动播放：按行匀速自动滚动网页 */
@@ -81,6 +91,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   userAgent: 'desktop',
   unstickHeader: true,
   textFadeStrength: 60,
+  textOnly: false,
+  textOnlyMode: 'removeBg',
+  textOnlyColor: '#ffffff',
+  textOnlyOpacity: 100,
+  textOnlyOutline: false,
   lineSnap: true,
   autoScroll: false,
   autoScrollSpeed: 1,
@@ -95,23 +110,23 @@ export const DEFAULT_SETTINGS: AppSettings = {
 }
 
 export const IPC = {
-  settingsGet: 'thief:settings-get',
-  settingsSet: 'thief:settings-set',
-  settingsChanged: 'thief:settings-changed',
-  command: 'thief:command',
-  windowOpen: 'thief:window-open',
-  windowFocus: 'thief:window-focus',
-  windowControl: 'thief:window-control',
-  windowResize: 'thief:window-resize',
-  windowResizeBy: 'thief:window-resize-by',
-  windowMoveBy: 'thief:window-move-by',
-  debugLog: 'thief:debug-log',
-  hideAll: 'thief:hide-all',
-  showAll: 'thief:show-all',
-  toggleBoss: 'thief:toggle-boss',
-  destroyAll: 'thief:destroy-all',
-  setOpacity: 'thief:set-opacity',
-  appInfo: 'thief:app-info'
+  settingsGet: 'websetting:settings-get',
+  settingsSet: 'websetting:settings-set',
+  settingsChanged: 'websetting:settings-changed',
+  command: 'websetting:command',
+  windowOpen: 'websetting:window-open',
+  windowFocus: 'websetting:window-focus',
+  windowControl: 'websetting:window-control',
+  windowResize: 'websetting:window-resize',
+  windowResizeBy: 'websetting:window-resize-by',
+  windowMoveBy: 'websetting:window-move-by',
+  debugLog: 'websetting:debug-log',
+  hideAll: 'websetting:hide-all',
+  showAll: 'websetting:show-all',
+  toggleBoss: 'websetting:toggle-boss',
+  destroyAll: 'websetting:destroy-all',
+  setOpacity: 'websetting:set-opacity',
+  appInfo: 'websetting:app-info'
 } as const
 
 export interface AppInfo {

@@ -1,6 +1,6 @@
 import type { AppInfo, AppSettings, WindowCommand, WindowKind } from './index'
 
-export interface ThiefApi {
+export interface WebSettingApi {
   getSettings(): Promise<AppSettings>
   setSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   onSettingsChange(cb: (settings: AppSettings) => void): () => void

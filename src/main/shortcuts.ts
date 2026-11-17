@@ -15,7 +15,7 @@ export function registerAll(): void {
     try {
       const normalized = normalizeAccelerator(accelerator)
       const wrapped = (): void => {
-        if (process.env.THIEF_SHORTCUT_TRACE === '1') {
+        if (process.env.WEBSETTING_SHORTCUT_TRACE === '1') {
           console.log('[shortcut] 回调触发:', normalized)
         }
         action()
@@ -23,7 +23,7 @@ export function registerAll(): void {
       const ok = globalShortcut.register(normalized, wrapped)
       if (!ok) {
         console.warn('[shortcut] 快捷键已被占用或格式无效:', accelerator, '→', normalized)
-      } else if (process.env.THIEF_SHORTCUT_TRACE === '1') {
+      } else if (process.env.WEBSETTING_SHORTCUT_TRACE === '1') {
         console.log('[shortcut] 注册成功:', normalized)
       }
     } catch (error) {

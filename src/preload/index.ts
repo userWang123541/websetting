@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
-import type { ThiefApi } from '../shared/api'
+import type { WebSettingApi } from '../shared/api'
 import type { AppSettings, WindowCommand, WindowKind } from '../shared'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -10,7 +10,7 @@ function on<T>(channel: string, cb: (payload: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
-const api: ThiefApi = {
+const api: WebSettingApi = {
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   setSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke(IPC.settingsSet, patch),
   onSettingsChange: (cb) => on<AppSettings>(IPC.settingsChanged, cb),

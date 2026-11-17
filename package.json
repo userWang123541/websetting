@@ -1,5 +1,5 @@
 {
-  "name": "thief-replica",
+  "name": "websetting",
   "version": "1.0.0",
   "description": "网页查看窗口 · 轻量桌面工具",
   "main": "./out/main/index.js",

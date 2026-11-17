@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-echo Starting Thief Replica...
+echo Starting Web Setting...
 call npm start
 if errorlevel 1 (
   echo.

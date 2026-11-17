@@ -35,6 +35,17 @@ function sanitize(raw: unknown): AppSettings {
   if (!Array.isArray(next.bookmarks)) next.bookmarks = DEFAULT_BOOKMARKS.map((item) => ({ ...item }))
   if (!Array.isArray(next.history)) next.history = []
   if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
+  if (next.textOnlyMode !== 'removeBg' && next.textOnlyMode !== 'textOnly') {
+    next.textOnlyMode = DEFAULT_SETTINGS.textOnlyMode
+  }
+  if (typeof next.textOnlyColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(next.textOnlyColor)) {
+    next.textOnlyColor = DEFAULT_SETTINGS.textOnlyColor
+  }
+  if (typeof next.textOnlyOpacity !== 'number' || !Number.isFinite(next.textOnlyOpacity)) {
+    next.textOnlyOpacity = DEFAULT_SETTINGS.textOnlyOpacity
+  }
+  next.textOnlyOpacity = Math.min(100, Math.max(0, next.textOnlyOpacity))
+  if (typeof next.textOnlyOutline !== 'boolean') next.textOnlyOutline = DEFAULT_SETTINGS.textOnlyOutline
   // 一次性升级：工具条默认常驻 → 启动即收起；老板键 Alt+/；回到窗口键 Alt+.
   // Shift+方向键在 Windows 的 RegisterHotKey 下注册成功却不触发，故改用普通按键组合
   const version = Number(source.settingsVersion ?? 0)
