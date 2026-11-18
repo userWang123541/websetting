@@ -1,10 +1,15 @@
 import { globalShortcut } from 'electron'
 import { getSettings, subscribe } from './settings'
-import { hideAll, openWindow, restoreFocus, sendCommand, toggleBoss } from './windows'
+import { restoreFocus, sendCommand, toggleBoss, toggleWindow } from './windows'
 import { normalizeAccelerator } from '../shared'
 import type { AppSettings } from '../shared'
 
-const KEY_FIELDS = ['bossKey', 'focusKey', 'builtinComboKeys'] as const
+const KEY_FIELDS = [
+  'bossKey',
+  'focusKey',
+  'settingKey',
+  'toolbarKey'
+] as const
 
 export function registerAll(): void {
   globalShortcut.unregisterAll()
@@ -33,14 +38,8 @@ export function registerAll(): void {
 
   reg(settings.bossKey, () => toggleBoss())
   reg(settings.focusKey, () => restoreFocus())
-
-  if (settings.builtinComboKeys) {
-    reg('Ctrl+Alt+W', () => openWindow('web'))
-    reg('Ctrl+Alt+S', () => openWindow('setting'))
-    reg('Ctrl+Alt+T', () => sendCommand('toolbar'))
-    reg('Ctrl+Alt+Up', () => restoreFocus())
-    reg('Ctrl+Alt+Down', () => hideAll())
-  }
+  reg(settings.settingKey, () => toggleWindow('setting'))
+  reg(settings.toolbarKey, () => sendCommand('toolbar'))
 }
 
 subscribe((next: AppSettings, prev: AppSettings) => {

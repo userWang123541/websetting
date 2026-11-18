@@ -41,6 +41,27 @@ function assertAlwaysOnTop(win: BrowserWindow): void {
   }
 }
 
+/**
+ * 网页窗口默认置顶（alwaysOnTop），设置窗口是普通窗口：两者位置几乎重合
+ * （都默认屏幕底部居中），设置窗口会被网页窗口整个盖住。用户点标题栏的
+ * 「设」、托盘「网页设置」或按设置窗口键时，看起来就是「点了没反应/打不开」。
+ * 因此把设置窗口临时提到与网页窗口同一置顶层的最上面；隐藏时再恢复普通
+ * 层级（见 hide 事件），避免它一直压住别的程序。
+ */
+function raiseSettingWindow(setting: BrowserWindow): void {
+  if (setting.isDestroyed()) return
+  const web = getWindow('web')
+  if (!web || web.isDestroyed() || !web.isVisible() || !getSettings().alwaysOnTop) return
+  try {
+    // 与 assertAlwaysOnTop 同理：先关再开才会真正重新 SetWindowPos 并插到置顶层顶部。
+    // 不再调用 moveTop()：它用 HWND_TOP 重排，可能把刚设置的置顶属性又清掉。
+    setting.setAlwaysOnTop(false)
+    setting.setAlwaysOnTop(true, 'floating')
+  } catch {
+    /* 某些平台不支持该 level */
+  }
+}
+
 /** 托盘菜单弹出时不要让窗口因为点击被误隐藏。 */
 export function setTrayMenuOpen(open: boolean): void {
   trayMenuOpen = open
@@ -79,7 +100,11 @@ export function handleOutsideClick(x: number, y: number): void {
 }
 
 function onWebBlur(win: BrowserWindow): void {
-  // 失焦时重新压住置顶，避免被点击的其它程序盖住（隐藏与否交给鼠标点击回调）
+  // 失焦时重新压住置顶，避免被点击的其它程序盖住（隐藏与否交给鼠标点击回调）。
+  // 例外：设置窗口被主动提到最前时（用户刚点了「设」），不要把网页窗口再压回
+  // 它上面，否则设置窗口刚显示又被盖住。
+  const setting = getWindow('setting')
+  if (setting?.isVisible() && setting.isAlwaysOnTop()) return
   assertAlwaysOnTop(win)
 }
 
@@ -288,8 +313,9 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
 export function createWindow(kind: WindowKind): BrowserWindow {
   const existing = getWindow(kind)
   if (existing) {
-    if (existing.isVisible()) existing.focus()
-    else existing.show()
+    if (!existing.isVisible()) existing.show()
+    existing.focus()
+    if (kind === 'setting') raiseSettingWindow(existing)
     return existing
   }
 
@@ -353,7 +379,10 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     if (!win.isDestroyed()) {
       withHookSuspended(() => {
         win.show()
-        if (isSetting) win.focus()
+        if (isSetting) {
+          raiseSettingWindow(win)
+          win.focus()
+        }
       })
       console.log('[webpage-setting] 窗口已就绪:', kind)
     }
@@ -368,7 +397,12 @@ export function createWindow(kind: WindowKind): BrowserWindow {
 
   win.on('closed', () => windows.delete(kind))
   // 隐藏瞬间记下精确矩形：show() 之后系统可能把窗口挪进任务栏区域
-  win.on('hide', () => hiddenBounds.set(kind, win.getBounds()))
+  win.on('hide', () => {
+    hiddenBounds.set(kind, win.getBounds())
+    // 设置窗口显示时被临时提到置顶层（见 raiseSettingWindow）；隐藏后恢复普通
+    // 层级，否则下次单独显示会压住其它程序
+    if (isSetting) win.setAlwaysOnTop(false)
+  })
   // move/resize 是任何位置变化（含自定义拖把手/边缘缩放的程序式移动）都会
   // 触发的事件；moved/resized 部分平台只在拖拽结束时发。两组都挂，防抖落盘。
   win.on('move', () => scheduleSaveBounds(kind, win))
@@ -378,6 +412,10 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   if (!isSetting) {
     win.on('show', () => assertAlwaysOnTop(win))
     win.on('blur', () => onWebBlur(win))
+  } else {
+    // 任何方式拿到焦点（点「设」、托盘、设置窗口键、任务栏图标）都要压过置顶的
+    // 网页窗口，否则焦点在设置窗口上、画面却还是网页窗口，看起来就是打不开
+    win.on('focus', () => raiseSettingWindow(win))
   }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -402,11 +440,37 @@ export function openWindow(kind: WindowKind): void {
   createWindow(kind)
 }
 
+/**
+ * 开关一个窗口：可见时隐藏，不可见时创建/显示。
+ * 设置窗口可能「可见但被置顶的网页窗口盖住」—— 这种状态按快捷键应当把它
+ * 提到最前，而不是 hide()（否则用户看到的是「按了没反应」）。
+ */
+export function toggleWindow(kind: WindowKind): void {
+  withHookSuspended(() => {
+    const win = getWindow(kind)
+    const covered = kind === 'setting' && !!win?.isVisible() && !win.isFocused()
+    if (win?.isVisible() && !covered) {
+      win.hide()
+      return
+    }
+    focusWindow(kind)
+  })
+}
+
 export function focusWindow(kind: WindowKind): void {
   withHookSuspended(() => {
     const win = createWindow(kind)
     if (!win.isVisible()) win.show()
+    // 锁屏/唤醒/显示器热插拔后旧坐标可能已经不在任何屏幕上，先钳回可见区
+    ensureOnScreen(win)
     win.focus()
+    if (kind === 'setting') {
+      raiseSettingWindow(win)
+      // 聚焦瞬间网页窗口可能因 blur 重新压顶（见 onWebBlur）；这一轮结束后再提一次
+      setTimeout(() => {
+        if (!win.isDestroyed() && win.isVisible()) raiseSettingWindow(win)
+      }, 80)
+    }
   })
 }
 
@@ -641,6 +705,14 @@ export function applyAlwaysOnTop(value: boolean): void {
       if (!win) continue
       if (value) assertAlwaysOnTop(win)
       else win.setAlwaysOnTop(false)
+    }
+    // 设置窗口的置顶只是「显示时压过网页窗口」的临时状态，跟随总开关一起还原
+    const setting = getWindow('setting')
+    if (!setting) return
+    if (!value) {
+      setting.setAlwaysOnTop(false)
+    } else if (setting.isVisible() && setting.isFocused()) {
+      raiseSettingWindow(setting)
     }
   })
 }

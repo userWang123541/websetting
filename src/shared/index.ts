@@ -14,13 +14,12 @@ export interface AppSettings {
   autoLaunch: boolean
   bossKey: string
   focusKey: string
-  builtinComboKeys: boolean
+  settingKey: string
+  toolbarKey: string
   // 网页
   webUrl: string
   webZoom: number
   userAgent: 'desktop' | 'mobile'
-  unstickHeader: boolean
-  textFadeStrength: number
   /** 纯文字模式总开关 */
   textOnly: boolean
   /** 纯文字模式的处理方式 */
@@ -65,12 +64,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoLaunch: false,
   bossKey: 'Alt+/',
   focusKey: 'Alt+.',
-  builtinComboKeys: true,
+  settingKey: 'Ctrl+Alt+S',
+  toolbarKey: 'Ctrl+Alt+T',
   webUrl: 'https://www.bing.com',
   webZoom: 1,
   userAgent: 'desktop',
-  unstickHeader: true,
-  textFadeStrength: 60,
   textOnly: false,
   textOnlyMode: 'removeBg',
   textOnlyColor: '#ffffff',
@@ -84,7 +82,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideOnBlur: true,
   immersive: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
-  settingsVersion: 10,
+  settingsVersion: 11,
   bounds: {}
 }
 

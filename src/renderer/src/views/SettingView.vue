@@ -32,22 +32,14 @@ function onNum(key: keyof AppSettings, event: Event, min: number, max: number): 
 }
 
 function toggle(key: keyof AppSettings): void {
-  const value = !(settings[key] as unknown as boolean)
-  // 纯文字模式与网页文字淡化互斥：开一个另一个自动关闭
-  if (key === 'textOnly' && value) {
-    updateSettings({ textOnly: true, unstickHeader: false })
-    return
-  }
-  if (key === 'unstickHeader' && value) {
-    updateSettings({ unstickHeader: true, textOnly: false })
-    return
-  }
-  set(key, value)
+  set(key, !(settings[key] as unknown as boolean))
 }
 
 const shortcutFields: { key: keyof AppSettings; label: string; hint: string }[] = [
   { key: 'bossKey', label: '隐藏窗口键', hint: '隐藏 / 显示网页设置窗口' },
-  { key: 'focusKey', label: '鼠标焦点回到窗口', hint: '鼠标焦点回到网页，可用上下键控制网页' }
+  { key: 'focusKey', label: '鼠标焦点回到窗口', hint: '鼠标焦点回到网页，可用上下键控制网页' },
+  { key: 'settingKey', label: '设置窗口键', hint: '切换设置窗口显示 / 隐藏' },
+  { key: 'toolbarKey', label: '切换工具条', hint: '显示 / 收起网页工具条' }
 ]
 
 const recording = ref<keyof AppSettings | null>(null)
@@ -101,13 +93,6 @@ function applyWindowSize(): void {
   const height = Math.max(1, Math.round(Number(winSize.height) || 1))
   window.api.resizeWindow(width, height)
   flash(`窗口已设为 ${width} × ${height}`)
-}
-
-function onZoomValue(event: Event): void {
-  const value = Number((event.target as HTMLInputElement).value)
-  if (!Number.isFinite(value) || value <= 0) return
-  updateSettings({ webZoom: value })
-  flash(`页面缩放已设为 ${value}×`)
 }
 
 onMounted(() => {
@@ -193,22 +178,6 @@ function reset(): void {
             </div>
           </div>
           <div class="card">
-            <p class="section-title">内置组合键</p>
-            <div class="row">
-              <span class="label">启用</span>
-              <div class="control">
-                <div class="switch" :class="{ on: settings.builtinComboKeys }" @click="toggle('builtinComboKeys')" />
-                <span class="hint">Ctrl+Alt+W 网页 · Ctrl+Alt+S 设置 · Ctrl+Alt+T 切换工具条 · Ctrl+Alt+↑ 回到窗口 · Ctrl+Alt+↓ 隐藏</span>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">窗口内快捷键</span>
-              <div class="control">
-                <span class="hint">Ctrl+L 聚焦地址栏 · Ctrl+R 刷新 · Alt+← 后退 · Alt+→ 前进</span>
-              </div>
-            </div>
-          </div>
-          <div class="card">
             <p class="section-title">通 用</p>
             <div class="row">
               <span class="label">开机启动</span>
@@ -237,15 +206,7 @@ function reset(): void {
               <div class="control">
                 <input type="range" min="0.1" max="5" step="0.05" :value="settings.webZoom" @input="onNum('webZoom', $event, 0.1, 5)" />
                 <span class="value">{{ Math.round(settings.webZoom * 100) }}%</span>
-                <input
-                  type="number"
-                  :value="settings.webZoom"
-                  step="0.05"
-                  style="width: 74px; height: 26px; text-align: center"
-                  title="任意大于 0 的倍数，不设最小限制"
-                  @change="onZoomValue"
-                />
-                <span class="hint">输入框无最小限制</span>
+                <span class="hint">调节网页内容大小</span>
               </div>
             </div>
             <div class="row">
@@ -277,21 +238,6 @@ function reset(): void {
               <div class="control">
                 <input type="range" min="0.2" max="5" step="0.1" :value="settings.autoScrollSpeed" @input="onNum('autoScrollSpeed', $event, 0.2, 5)" />
                 <span class="value">{{ Number(settings.autoScrollSpeed).toFixed(1) }} 行/秒</span>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">网页文字淡化</span>
-              <div class="control">
-                <div class="switch" :class="{ on: settings.unstickHeader }" @click="toggle('unstickHeader')" />
-                <span class="hint">只调整网页透明度，绝不改动网页布局，内容始终完整可见</span>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">文字淡化</span>
-              <div class="control">
-                <input type="range" min="0" max="100" step="5" :value="settings.textFadeStrength" @input="onNum('textFadeStrength', $event, 0, 100)" />
-                <span class="value">{{ settings.textFadeStrength }}%</span>
-                <span class="hint">调低窗口透明度时网页文字一起变淡；100 完全跟随，0 不处理</span>
               </div>
             </div>
           </div>

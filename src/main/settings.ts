@@ -54,9 +54,16 @@ function sanitize(raw: unknown): AppSettings {
     next.bossKey = DEFAULT_SETTINGS.bossKey
     next.focusKey = DEFAULT_SETTINGS.focusKey
   }
+  // 一次性升级：内置组合键开关移除，改为五个可录入的全局快捷键；
+  // 之前关闭了内置组合键的用户迁移后置空，保持原有行为
+  if (version < 11) {
+    const disabled = source.builtinComboKeys === false
+    next.settingKey = disabled ? '' : DEFAULT_SETTINGS.settingKey
+    next.toolbarKey = disabled ? '' : DEFAULT_SETTINGS.toolbarKey
+  }
   // 点击窗口外自动隐藏：老配置没有该字段时沿用默认值
   if (typeof source.hideOnBlur !== 'boolean') next.hideOnBlur = true
-  next.settingsVersion = 10
+  next.settingsVersion = 11
   return next
 }
 

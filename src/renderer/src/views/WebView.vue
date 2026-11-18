@@ -24,22 +24,6 @@ interface LoadFailEvent extends Event {
   isMainFrame: boolean
 }
 
-// 参考实现（原版 web.vue）对网页只做透明相关处理，绝不改动布局、定位或偏移
-const WEB_FADE_ON = `
-(function () {
-  var fade = __FADE__;
-  document.documentElement.style.opacity = fade < 1 ? String(fade) : '';
-  return 1;
-})()
-`
-
-const WEB_FADE_OFF = `
-(function () {
-  document.documentElement.style.opacity = '';
-  return 1;
-})()
-`
-
 // 隐藏网页自身滚动条（右侧滑动条），不改网页布局
 const WEB_HIDE_SCROLLBAR = `
 (function () {
@@ -558,15 +542,6 @@ function applyZoom(): void {
 function onZoomInput(event: Event): void {
   const value = Number((event.target as HTMLInputElement).value)
   updateSettings({ webZoom: Math.min(5, Math.max(0.1, value)) })
-  applyZoom()
-  scheduleLineSnap(400)
-}
-
-/** 数值输入不设人为下限，只要求大于 0（渲染引擎不接受 0 或负数）。 */
-function onZoomValue(event: Event): void {
-  const value = Number((event.target as HTMLInputElement).value)
-  if (!Number.isFinite(value) || value <= 0) return
-  updateSettings({ webZoom: value })
   applyZoom()
   scheduleLineSnap(400)
 }
@@ -1226,10 +1201,9 @@ function onTextOnlyModeChange(event: Event): void {
   updateSettings({ textOnlyMode: value === 'textOnly' ? 'textOnly' : 'removeBg' })
 }
 
-/** 工具条上的纯文字开关；与「网页文字淡化」互斥，开启时自动关掉对方。 */
+/** 工具条上的纯文字开关。 */
 function toggleTextOnly(): void {
-  const next = !settings.textOnly
-  updateSettings(next ? { textOnly: true, unstickHeader: false } : { textOnly: false })
+  updateSettings({ textOnly: !settings.textOnly })
 }
 
 function onTextOnlyColorInput(event: Event): void {
@@ -1327,7 +1301,6 @@ function onCommand(command: WindowCommand): void {
     // visibilityState 不变化，visibilitychange 补救不会触发），
     // 每次唤出窗口都用当前设置强制重新同步一次
     syncTextOnly()
-    syncWebFade()
   } else if (command === 'focus-web') {
     focusWebContent()
   }
@@ -1338,23 +1311,6 @@ async function focusAddress(): Promise<void> {
   await nextTick()
   addressInput.value?.focus()
   addressInput.value?.select()
-}
-
-function onKeydown(event: KeyboardEvent): void {
-  const key = event.key.toLowerCase()
-  if (event.ctrlKey && key === 'l') {
-    event.preventDefault()
-    focusAddress()
-  } else if (event.ctrlKey && key === 'r') {
-    event.preventDefault()
-    reload()
-  } else if (event.altKey && event.key === 'ArrowLeft') {
-    event.preventDefault()
-    goBack()
-  } else if (event.altKey && event.key === 'ArrowRight') {
-    event.preventDefault()
-    goForward()
-  }
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -1445,26 +1401,6 @@ async function syncTextOnly(): Promise<void> {
   }
 }
 
-/** 网页文字随窗口透明度变淡；只改透明度，不动布局。 */
-function fadeForCurrent(): number {
-  const strength = Math.min(100, Math.max(0, Number(settings.textFadeStrength) || 0)) / 100
-  const opacity = Math.min(1, Math.max(0.15, settings.opacity))
-  return Math.max(0.2, 1 - (1 - opacity) * strength)
-}
-
-function syncWebFade(): void {
-  const el = webview.value
-  if (!el || typeof el.executeJavaScript !== 'function') return
-  const enabled = settings.unstickHeader
-  const fade = enabled ? fadeForCurrent() : 1
-  const code = enabled ? WEB_FADE_ON.replace('__FADE__', fade.toFixed(3)) : WEB_FADE_OFF
-  el.executeJavaScript(code)
-    .then(() => console.log('[web]', enabled ? `文字淡化 ${Math.round(fade * 100)}%` : '已恢复'))
-    .catch(() => {
-      /* 网页尚未就绪时忽略，下次 dom-ready 会重试 */
-    })
-}
-
 /** 往网页注入隐藏滚动条的样式；每次 dom-ready 都会重新注入，兼容站内跳转。 */
 function hideWebScrollbar(): void {
   const el = webview.value
@@ -1476,7 +1412,6 @@ function hideWebScrollbar(): void {
 
 function onDomReady(): void {
   applyZoom()
-  syncWebFade()
   syncTextOnly()
   hideWebScrollbar()
   lineSnapFailStreak = 0
@@ -1513,15 +1448,16 @@ watch(() => settings.userAgent, () => {
   window.setTimeout(() => reload(), 80)
 })
 
-watch(() => settings.unstickHeader, () => syncWebFade())
-watch(() => settings.opacity, () => syncWebFade())
-watch(() => settings.textFadeStrength, () => syncWebFade())
+// 页面缩放从设置窗口改也要立即生效（之前只在网页重新加载时才应用）
+watch(() => settings.webZoom, () => {
+  applyZoom()
+  scheduleLineSnap(400)
+})
 
 watch(
   () => [settings.textOnly, settings.textOnlyMode, settings.textOnlyColor, settings.textOnlyOpacity, settings.textOnlyOutline] as const,
   () => syncTextOnly()
 )
-watch(() => settings.textOnly, () => syncWebFade())
 
 // 整行显示开关：关掉立即停止轮询，开启后马上校准一次
 watch(
@@ -1563,13 +1499,11 @@ function onVisibilityChange(): void {
     scheduleLineSnap(200)
     // 窗口隐藏期间设置变更的注入可能丢失，重新显示时强制同步一次
     syncTextOnly()
-    syncWebFade()
   }
 }
 
 onMounted(() => {
   disposeCommand = window.api.onCommand(onCommand)
-  window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (settings.lineSnap) startLineSnapPolling()
@@ -1586,7 +1520,6 @@ onUnmounted(() => {
   stopLineSnapPolling()
   stopAutoScrollPolling()
   stopAutoScroll()
-  window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
@@ -1723,14 +1656,6 @@ onUnmounted(() => {
             @input="onZoomInput"
           />
           <span style="min-width: 34px; font-variant-numeric: tabular-nums">{{ Math.round(settings.webZoom * 100) }}%</span>
-          <input
-            type="number"
-            :value="settings.webZoom"
-            step="0.05"
-            style="width: 58px; flex: 0 0 58px; height: 24px; text-align: center"
-            title="可直接输入任意大于 0 的缩放倍数"
-            @change="onZoomValue"
-          />
           <span style="width: 1px; height: 16px; background: #e2e6f0; margin: 0 2px" />
           <span style="white-space: nowrap">UA</span>
           <select style="width: 116px; flex: 0 0 116px; height: 24px" :value="settings.userAgent" @change="onUaChange">
