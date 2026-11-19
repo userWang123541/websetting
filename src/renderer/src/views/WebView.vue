@@ -1468,6 +1468,8 @@ onUnmounted(() => {
     class="win"
     :style="{
       background: settings.textOnly ? 'transparent' : 'rgba(255, 255, 255, 0.97)',
+      border: settings.textOnly ? 'none' : undefined,
+      boxShadow: settings.textOnly ? 'none' : undefined,
       position: 'relative'
     }"
   >
