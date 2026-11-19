@@ -4,7 +4,6 @@ import { logTrace, withHookSuspended } from './mousehook'
 import {
   clampOpacity,
   findKind,
-  focusWindow,
   getWindow,
   hideAll,
   openWindow,
@@ -19,7 +18,6 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => setSettings(patch))
 
   ipcMain.handle(IPC.windowOpen, (_event, kind: WindowKind) => openWindow(kind))
-  ipcMain.handle(IPC.windowFocus, (_event, kind: WindowKind) => focusWindow(kind))
   ipcMain.handle(IPC.hideAll, () => hideAll())
   ipcMain.handle(IPC.showAll, () => showAll())
   ipcMain.handle(IPC.toggleBoss, () => toggleBoss())

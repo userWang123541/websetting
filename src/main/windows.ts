@@ -14,7 +14,8 @@ const BASE: Record<WindowKind, { width: number; height: number }> = {
   // 两个窗口都不设最小尺寸：窗口本身是 frameless+transparent，系统级边缘缩放
   // 不可用（见 WebView 的自定义边缘缩放），这里不再额外限制
   setting: { width: 500, height: 700 },
-  web: { width: 1000, height: 700 }
+  web: { width: 1000, height: 700 },
+  account: { width: 480, height: 660 }
 }
 
 const windows = new Map<WindowKind, BrowserWindow>()
@@ -42,8 +43,8 @@ function assertAlwaysOnTop(win: BrowserWindow): void {
 
 /**
  * 网页窗口默认置顶（alwaysOnTop），设置窗口是普通窗口：两者位置几乎重合
- * （都默认屏幕底部居中），设置窗口会被网页窗口整个盖住。用户点标题栏的
- * 「设」、托盘「网页设置」或按设置窗口键时，看起来就是「点了没反应/打不开」。
+ * （都默认屏幕底部居中），设置窗口会被网页窗口整个盖住。用户从托盘打开
+ * 「网页设置」或按设置窗口键时，看起来就是「点了没反应/打不开」。
  * 因此把设置窗口临时提到与网页窗口同一置顶层的最上面；隐藏时再恢复普通
  * 层级（见 hide 事件），避免它一直压住别的程序。
  */
@@ -100,7 +101,7 @@ export function handleOutsideClick(x: number, y: number): void {
 
 function onWebBlur(win: BrowserWindow): void {
   // 失焦时重新压住置顶，避免被点击的其它程序盖住（隐藏与否交给鼠标点击回调）。
-  // 例外：设置窗口被主动提到最前时（用户刚点了「设」），不要把网页窗口再压回
+  // 例外：设置窗口被主动提到最前时（用户刚从托盘打开它），不要把网页窗口再压回
   // 它上面，否则设置窗口刚显示又被盖住。
   const setting = getWindow('setting')
   if (setting?.isVisible() && setting.isAlwaysOnTop()) return
@@ -351,6 +352,9 @@ export function createWindow(kind: WindowKind): BrowserWindow {
 
   const settings = getSettings()
   const isSetting = kind === 'setting'
+  // 账号中心是普通面板窗口：不置顶、不在老板键隐藏/恢复的浏览窗口之列
+  const isAccount = kind === 'account'
+  const isPanel = isSetting || isAccount
   const win = new BrowserWindow({
     ...initialBounds(kind),
     title: WINDOW_LABEL[kind],
@@ -358,14 +362,14 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    hasShadow: isSetting,
+    hasShadow: isPanel,
     resizable: true,
     movable: true,
-    skipTaskbar: !isSetting,
-    alwaysOnTop: !isSetting && settings.alwaysOnTop,
+    skipTaskbar: !isPanel,
+    alwaysOnTop: !isPanel && settings.alwaysOnTop,
     // 纯文字模式开启时窗口本身不压淡。注意透明窗口的透明度设成 1 会丢失
     // 分层窗口属性导致透明失效整窗变黑，因此用 0.99 保持透明机制。
-    opacity: isSetting || settings.textOnly ? 0.99 : clampOpacity(settings.opacity),
+    opacity: isPanel || settings.textOnly ? 0.99 : clampOpacity(settings.opacity),
     show: false,
     webPreferences: {
       preload: PRELOAD_JS,
@@ -407,7 +411,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   })
 
   win.on('close', (event) => {
-    if (isSetting && !quitting) {
+    if (isPanel && !quitting) {
       event.preventDefault()
       win.hide()
     }
@@ -427,7 +431,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     hiddenBounds.set(kind, win.getBounds())
     // 设置窗口显示时被临时提到置顶层（见 raiseSettingWindow）；隐藏后恢复普通
     // 层级，否则下次单独显示会压住其它程序
-    if (isSetting) win.setAlwaysOnTop(false)
+    if (isPanel) win.setAlwaysOnTop(false)
   })
   // move/resize 是任何位置变化（含自定义拖把手/边缘缩放的程序式移动）都会
   // 触发的事件；moved/resized 部分平台只在拖拽结束时发。两组都挂，防抖落盘。
@@ -435,11 +439,11 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   win.on('resize', () => scheduleSaveBounds(kind, win))
   win.on('moved', () => scheduleSaveBounds(kind, win))
   win.on('resized', () => scheduleSaveBounds(kind, win))
-  if (!isSetting) {
+  if (!isPanel) {
     win.on('show', () => assertAlwaysOnTop(win))
     win.on('blur', () => onWebBlur(win))
   } else {
-    // 任何方式拿到焦点（点「设」、托盘、设置窗口键、任务栏图标）都要压过置顶的
+    // 任何方式拿到焦点（托盘、设置窗口键、任务栏图标）都要压过置顶的
     // 网页窗口，否则焦点在设置窗口上、画面却还是网页窗口，看起来就是打不开
     win.on('focus', () => raiseSettingWindow(win))
   }
@@ -520,6 +524,8 @@ export function hideAll(): void {
     // （坐标落在窗口内会被 handleOutsideClick 忽略）。
     const setting = getWindow('setting')
     if (setting?.isVisible()) setting.hide()
+    const account = getWindow('account')
+    if (account?.isVisible()) account.hide()
     bossHidden = true
     sendCommand('boss')
     logTrace(`[hide] hideAll done in ${Date.now() - t0}ms`)

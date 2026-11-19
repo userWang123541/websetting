@@ -1,5 +1,7 @@
-export type WindowKind = 'setting' | 'web'
-export type ViewKind = Exclude<WindowKind, 'setting'>
+import { AUTH_IPC } from './auth'
+
+export type WindowKind = 'setting' | 'web' | 'account'
+export type ViewKind = Exclude<WindowKind, 'setting' | 'account'>
 export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'focus-web'
 
 export interface WindowBounds {
@@ -38,6 +40,10 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
+  /** 本地用户服务端口；改地址后需重启应用 */
+  authPort: number
+  /** 是否随应用自动启动本地用户服务 */
+  authAutoStart: boolean
   settingsVersion: number
   bounds: Partial<Record<WindowKind, WindowBounds>>
 }
@@ -46,7 +52,8 @@ export const VIEW_WINDOWS: ViewKind[] = ['web']
 
 export const WINDOW_LABEL: Record<WindowKind, string> = {
   setting: '网页设置',
-  web: '网页设置'
+  web: '网页设置',
+  account: '账号中心'
 }
 
 /** Electron accelerator 用 Return 表示回车；设置里保留用户熟悉的 Enter。 */
@@ -81,8 +88,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
+  authPort: 18921,
+  authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
-  settingsVersion: 11,
+  settingsVersion: 12,
   bounds: {}
 }
 
@@ -92,7 +101,6 @@ export const IPC = {
   settingsChanged: 'webpage-setting:settings-changed',
   command: 'webpage-setting:command',
   windowOpen: 'webpage-setting:window-open',
-  windowFocus: 'webpage-setting:window-focus',
   windowControl: 'webpage-setting:window-control',
   windowResize: 'webpage-setting:window-resize',
   windowResizeBy: 'webpage-setting:window-resize-by',
@@ -101,5 +109,9 @@ export const IPC = {
   hideAll: 'webpage-setting:hide-all',
   showAll: 'webpage-setting:show-all',
   toggleBoss: 'webpage-setting:toggle-boss',
-  setOpacity: 'webpage-setting:set-opacity'
+  setOpacity: 'webpage-setting:set-opacity',
+  ...AUTH_IPC
 } as const
+
+export { AUTH_IPC } from './auth'
+export type { AuthState, AuthResponse, AuthApiCall } from './auth'

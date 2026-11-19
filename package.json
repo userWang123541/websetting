@@ -9,6 +9,8 @@
     "dev": "node scripts/dev.cjs",
     "build": "electron-vite build",
     "start": "node scripts/start.cjs",
+    "server": "node server/index.cjs",
+    "test:auth": "node server/selftest.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {

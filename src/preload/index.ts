@@ -3,6 +3,7 @@ import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
 import type { WebpageSettingApi } from '../shared/api'
 import type { AppSettings, WindowCommand, WindowKind } from '../shared'
+import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T): void => cb(payload)
@@ -17,7 +18,6 @@ const api: WebpageSettingApi = {
   onCommand: (cb) => on<WindowCommand>(IPC.command, cb),
 
   openWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowOpen, kind),
-  focusWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowFocus, kind),
   hideAll: () => ipcRenderer.invoke(IPC.hideAll),
   showAll: () => ipcRenderer.invoke(IPC.showAll),
   toggleBoss: () => ipcRenderer.invoke(IPC.toggleBoss),
@@ -29,7 +29,16 @@ const api: WebpageSettingApi = {
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
-  setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value)
+  setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
+
+  authGetState: () => ipcRenderer.invoke(IPC.stateGet),
+  authApi: <T>(call: AuthApiCall) => ipcRenderer.invoke(IPC.api, call) as Promise<AuthResponse<T>>,
+  onAuthStateChange: (cb) => on<AuthState>(IPC.stateChanged, cb),
+  authServerStatus: () => ipcRenderer.invoke(IPC.serverStatus),
+  authServerControl: (action) => ipcRenderer.invoke(IPC.serverControl, action),
+  openAccount: () => ipcRenderer.invoke(IPC.openAccount),
+  authOpenWeb: () => ipcRenderer.invoke(IPC.openWeb),
+  logout: () => ipcRenderer.invoke(IPC.logout)
 }
 
 contextBridge.exposeInMainWorld('api', api)

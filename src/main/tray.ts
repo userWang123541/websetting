@@ -6,16 +6,24 @@ import {
   setTrayMenuOpen,
   toggleBoss
 } from './windows'
+import { getAuthState } from './auth'
 
 let tray: Tray | null = null
 let contextMenu: Menu | null = null
 
 function buildMenu(): Menu {
+  const auth = getAuthState()
+  const status = !auth.is_login ? '未登录' : auth.is_vip ? '会员' : '已登录'
   const menu = Menu.buildFromTemplate([
-    // 固定文案「打开网页窗口」：菜单只在构建时取值，无法跟随窗口状态实时更新；
-    // 隐藏/显示切换交给托盘图标左键（老板键），这里保持纯打开语义，避免出现"打开"却隐藏
-    { label: '打开网页窗口', click: () => focusWindow('web') },
-    { label: '打开网页设置', click: () => focusWindow('setting') },
+    // 主入口跟随登录态：未登录先进品牌登录页，已登录直接回低显眼的网页窗口。
+    // 隐藏/显示切换交给托盘图标左键（老板键），这里保持纯打开语义。
+    {
+      label: auth.is_login ? '打开网页窗口' : '登录 / 注册',
+      click: () => focusWindow(auth.is_login ? 'web' : 'account')
+    },
+    // 账号中心固定为二级入口（会员、支付、兑换、订单）
+    { label: '账号中心', click: () => focusWindow('account') },
+    { label: `登录状态：${status}`, enabled: false },
     {
       label: '退出',
       click: () => {
@@ -29,6 +37,12 @@ function buildMenu(): Menu {
   return menu
 }
 
+export function refreshTrayMenu(): void {
+  if (!tray || tray.isDestroyed()) return
+  contextMenu = buildMenu()
+  tray.setContextMenu(contextMenu)
+}
+
 type IconBounds = { x: number; y: number; width: number; height: number }
 
 /**
@@ -36,7 +50,6 @@ type IconBounds = { x: number; y: number; width: number; height: number }
  * 上/下方（用户看到的"在下方"）。改为 right-click 里手动 popUpContextMenu，
  * 把菜单弹到图标右侧。Windows 上 position 是屏幕坐标。
  * 若图标贴近屏幕右缘、右侧放不下菜单，则钳制到工作区内保证菜单完整可见。
- * Windows 的 TrackPopupMenu 自身也会避开屏幕边缘，这里只做粗钳制兜底。
  * iconBounds 用右键事件自带的图标矩形（贴合点击时刻），无效时回退 getBounds。
  */
 function popMenuToRight(iconBounds?: IconBounds): void {
@@ -46,9 +59,9 @@ function popMenuToRight(iconBounds?: IconBounds): void {
       ? iconBounds
       : tray.getBounds()
   const area = screen.getDisplayNearestPoint({ x: b.x, y: b.y }).workArea
-  // 三项菜单的估算尺寸，仅用于边界钳制，不参与实际绘制
-  const menuW = 160
-  const menuH = 110
+  // 四项菜单的估算尺寸，仅用于边界钳制，不参与实际绘制
+  const menuW = 180
+  const menuH = 140
   let x = Math.round(b.x + b.width)
   let y = Math.round(b.y)
   // 上界用 max 包一层，防止工作区比菜单还小时上下界倒挂

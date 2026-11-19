@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>白色 + 浅蓝 · 全套页面设计稿 v6</title>
+<style>
+:root{
+  /* 纯白底 + 更淡更通透的浅蓝；蓝色带半透明，整体轻盈 */
+  --cream:#ffffff;
+  --cream-2:#f7fbff;
+  --card:#ffffff;
+  --ink:#2e3038;
+  --ink-2:#5a5e69;
+  --muted:#9699a3;
+  --line:#e6eef7;
+  --line-2:#f2f7fc;
+  --navy:#7cb4e4;
+  --navy-d:#4a86c8;
+  --navy-soft:#eef6fd;
+  --price:#b5534a;
+  --shadow:0 16px 40px rgba(120,160,200,.09),0 2px 8px rgba(120,160,200,.03);
+}
+*{box-sizing:border-box}
+body{
+  margin:0;padding:34px;background:#e9edf2;
+  font-family:'Helvetica Neue',Helvetica,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',Arial,sans-serif;
+  color:var(--ink);-webkit-font-smoothing:antialiased;
+}
+h1{font-size:17px;font-weight:700;margin:0 0 5px}
+.lead{font-size:12px;color:#7c7f88;margin:0 0 8px;line-height:1.7}
+.swatches{display:flex;gap:7px;margin:0 0 26px;flex-wrap:wrap}
+.sw{display:flex;align-items:center;gap:5px;font-size:10px;color:#7c7f88;background:#ffffff;border:1px solid #dae2ec;border-radius:99px;padding:3px 9px 3px 4px}
+.sw i{width:13px;height:13px;border-radius:50%;display:block;border:1px solid rgba(0,0,0,.06)}
+.stage{display:flex;gap:34px;flex-wrap:wrap;align-items:flex-start}
+.cap{font-size:13px;font-weight:700;margin:0 0 11px 2px}
+.cap span{font-size:11px;font-weight:400;color:#8b8e97;margin-left:9px}
+.device{
+  background:var(--cream);border:1px solid #dae2ec;border-radius:14px;overflow:hidden;
+  box-shadow:var(--shadow);display:flex;flex-direction:column;position:relative;
+}
+
+/* ---------- 标题栏 ---------- */
+.topbar{
+  height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 15px;
+  background:linear-gradient(180deg,#ffffff 0%,#f2f7fd 100%);
+  border-bottom:1px solid var(--line);color:var(--ink);
+}
+.mark{
+  width:27px;height:27px;flex:0 0 27px;border-radius:8px;
+  background:linear-gradient(145deg,rgba(150,198,234,.9),rgba(74,134,200,.92));
+  display:flex;align-items:center;justify-content:center;color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 3px 8px rgba(90,140,190,.14);
+}
+.mark svg{width:16px;height:16px}
+.bname{font-size:13px;font-weight:700;letter-spacing:.2px}
+.bname small{display:block;font-size:8px;letter-spacing:1.4px;color:var(--muted);font-weight:500;margin-top:1px}
+.grow{flex:1}
+.state{font-size:10px;padding:4px 10px;border-radius:999px;background:rgba(46,48,56,.07);color:var(--ink-2)}
+.state.vip{background:var(--navy-soft);color:var(--navy);border:1px solid #c9dff3;font-weight:600}
+.winbtns{display:flex;gap:12px;color:var(--muted);font-size:13px;line-height:1}
+.winbtns i{font-style:normal}
+
+.sec-t{font-size:12px;font-weight:700;margin:0 0 10px;display:flex;align-items:center;gap:7px;color:var(--ink)}
+.sec-t::before{content:'';width:3px;height:13px;border-radius:99px;background:var(--navy)}
+.btn-p{
+  height:38px;border-radius:9px;color:var(--navy-d);font-size:12.5px;font-weight:600;letter-spacing:1px;
+  background:#fff;border:1px solid var(--navy);display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 12px rgba(90,140,190,.07);
+}
+.btn-o{height:30px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink-2);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;padding:0 11px}
+
+/* ==================== ① 登录页 ==================== */
+.login{background:var(--cream);flex:1;position:relative;overflow:hidden;
+  display:flex;flex-direction:column;padding:30px 42px 20px}
+.login::before{content:'';position:absolute;left:50%;top:-90px;width:420px;height:320px;transform:translateX(-50%);pointer-events:none;
+  background:radial-gradient(ellipse at center,rgba(124,180,228,.10),rgba(124,180,228,.03) 48%,transparent 72%);}
+.login-brand{position:relative;text-align:center;flex:0 0 auto}
+.brand-logo{width:60px;height:60px;margin:0 auto 16px;border-radius:17px;
+  background:linear-gradient(145deg,rgba(160,205,238,.92),rgba(74,134,200,.94));display:flex;align-items:center;justify-content:center;color:#fff;
+  box-shadow:0 14px 28px rgba(90,140,190,.16),inset 0 1px 0 rgba(255,255,255,.28)}
+.brand-logo svg{width:30px;height:30px}
+.login-brand h2{font-size:22px;line-height:1.4;margin:0;letter-spacing:.3px;color:var(--ink)}
+.login-brand h2 b{color:var(--navy)}
+.login-brand .tag{display:inline-block;margin-top:12px;font-size:10px;color:var(--navy);background:var(--navy-soft);
+  border:1px solid #c9dff3;border-radius:99px;padding:4px 12px}
+.login-brand p{font-size:11px;line-height:1.8;color:var(--muted);margin:12px 0 0}
+
+.login-form{margin-top:auto;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:16px 17px 15px;
+  box-shadow:0 14px 34px rgba(38,48,72,.08);position:relative}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--cream);border:1px solid var(--line-2);border-radius:9px;margin-bottom:16px}
+.tabs div{height:31px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;color:var(--muted)}
+.tabs div.on{background:#fff;color:var(--navy-d);border:1px solid var(--navy);font-weight:700;box-shadow:0 2px 8px rgba(90,140,190,.07)}
+.field-row{display:flex;align-items:center;gap:10px;height:42px;border:1px solid var(--line);border-radius:9px;background:var(--cream-2);padding:0 13px;margin-bottom:10px}
+.field-row svg{width:16px;height:16px;color:var(--muted);flex:0 0 16px}
+.field-row input{flex:1;border:none;background:transparent;outline:none;font-size:12.5px;color:var(--ink);width:100%}
+.field-row.focus{border-color:var(--navy);background:#fff;box-shadow:0 0 0 3px rgba(124,180,228,.12)}
+.login-form .btn-p{margin-top:14px;height:42px}
+.login-form .foot{text-align:center;font-size:10px;color:var(--muted);margin-top:12px}
+.login-svc{margin-top:16px;display:flex;align-items:center;justify-content:center;gap:7px;font-size:10px;color:var(--muted);position:relative}
+.login-svc .d{width:6px;height:6px;border-radius:50%;background:var(--navy)}
+
+/* ==================== ② 账号中心 ==================== */
+.acct{background:var(--cream);flex:1;display:flex;flex-direction:column;overflow:hidden}
+.acct-scroll{padding:16px;flex:1}
+.vipcard{border-radius:13px;padding:16px 17px;position:relative;overflow:hidden;color:#fff;
+  background:linear-gradient(135deg,rgba(124,180,228,.88),rgba(74,134,200,.9) 55%,rgba(58,112,168,.92));box-shadow:0 14px 28px rgba(90,140,190,.16)}
+.vipcard::before{content:'';position:absolute;right:-40px;top:-60px;width:210px;height:210px;
+  background:radial-gradient(circle,rgba(255,255,255,.14),transparent 66%)}
+.vip-top{display:flex;align-items:center;gap:11px;position:relative}
+.vip-avatar{width:40px;height:40px;flex:0 0 40px;border-radius:11px;background:rgba(255,255,255,.16);
+  display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;border:1px solid rgba(255,255,255,.2)}
+.vip-name{font-size:14px;font-weight:700}
+.vip-sub{font-size:10px;color:rgba(255,255,255,.65);margin-top:3px}
+.vip-out{margin-left:auto;align-self:flex-start;font-size:10px;padding:5px 10px;border-radius:7px;border:1px solid rgba(255,255,255,.25);color:rgba(255,255,255,.85)}
+.vip-mid{margin-top:15px;position:relative;display:flex;align-items:flex-end;gap:8px}
+.vip-mid .lab{font-size:10px;color:rgba(255,255,255,.7);margin-bottom:3px}
+.vip-time{font-size:22px;font-weight:700;letter-spacing:.5px;line-height:1;color:#eaf5ff}
+.bar{height:4px;border-radius:99px;background:rgba(255,255,255,.18);margin-top:11px;overflow:hidden;position:relative}
+.bar i{display:block;height:100%;width:78%;border-radius:99px;background:linear-gradient(90deg,#a8cdf0,#eaf5ff)}
+
+.panel-t{font-size:12px;font-weight:700;margin:17px 0 10px;display:flex;align-items:center;justify-content:space-between}
+.panel-t .more-link{font-size:10px;font-weight:500;color:var(--muted)}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.plan{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:11px 4px 10px;text-align:center;position:relative}
+.plan.hot{border:1.5px solid var(--navy);background:var(--navy-soft);box-shadow:0 6px 14px rgba(90,140,190,.08)}
+.plan .tag{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:8px;color:#fff;background:var(--navy);padding:2px 7px;border-radius:99px;white-space:nowrap}
+.plan .n{font-size:11px;color:var(--ink-2);font-weight:600}
+.plan .p{font-size:16px;font-weight:700;margin-top:4px;color:var(--price)}
+.plan.hot .p{color:var(--navy)}
+.plan .d{font-size:9.5px;color:var(--muted);margin-top:2px}
+.pay-row{display:flex;gap:8px;margin-top:11px}
+.ch{flex:1;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--card);display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;font-weight:600;color:var(--ink-2)}
+.ch.on{border-color:var(--navy);color:var(--navy);background:var(--navy-soft)}
+.ch svg{width:15px;height:15px}
+.buy{height:38px;border-radius:9px;margin-top:9px;color:var(--navy-d);font-size:12.5px;font-weight:600;
+  background:#fff;border:1px solid var(--navy);display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 12px rgba(90,140,190,.07)}
+.qrrow{display:flex;gap:12px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line-2)}
+.qr{width:86px;height:86px;flex:0 0 86px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:6px}
+.qr svg{width:100%;height:100%;display:block}
+.qrinfo{font-size:11px;line-height:1.7;min-width:0;color:var(--ink-2)}
+.qrinfo strong{font-size:12px;color:var(--ink)}
+.qrinfo .no{font-size:9.5px;color:var(--muted);word-break:break-all;margin-top:2px}
+.qrinfo .tip{font-size:10px;color:var(--muted);margin-top:6px}
+.confirm{margin-top:9px;height:30px;border-radius:8px;border:1px solid var(--navy);color:var(--navy);background:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;width:100%}
+
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.tool{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+.tool .ti{width:29px;height:29px;flex:0 0 29px;border-radius:8px;background:var(--navy-soft);color:var(--navy);display:flex;align-items:center;justify-content:center}
+.tool .ti svg{width:15px;height:15px}
+.tool .tx{min-width:0}
+.tool .tx b{display:block;font-size:11.5px;color:var(--ink)}
+.tool .tx span{display:block;font-size:9.5px;color:var(--muted);margin-top:2px}
+.tool .go{margin-left:auto;font-size:10px;color:var(--navy)}
+.acct-foot{margin-top:auto;padding:9px 16px;border-top:1px solid var(--line);display:flex;align-items:center;gap:7px;font-size:9.5px;color:var(--muted);background:var(--cream-2)}
+.acct-foot .d{width:6px;height:6px;border-radius:50%;background:var(--navy)}
+.acct-foot em{font-style:normal;margin-left:auto}
+
+/* ==================== ③ 网页浏览主页 ==================== */
+.web{width:1000px;height:560px;background:#fff}
+.web .chrome{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:7px;padding:0 10px;
+  background:linear-gradient(180deg,#ffffff,#eaf0f8);border-bottom:1px solid var(--line);font-size:11px;color:var(--ink-2)}
+.web .chrome .name{font-weight:700;color:var(--ink)}
+.web .arrow{width:22px;height:18px;border:1px solid var(--line);border-radius:9px;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.web .arrow svg{width:12px;height:12px}
+.web .trow{display:flex;align-items:center;gap:6px;padding:6px 9px;border-bottom:1px solid var(--line-2);background:var(--cream-2);font-size:11px;color:var(--ink-2)}
+.web .trow.btnrow .btn-o{height:26px;font-size:11px;padding:0 11px}
+.web .trow.btnrow .btn-p{height:26px;font-size:11px;padding:0 14px;letter-spacing:0}
+.web .navgrp{display:flex;gap:4px;padding-right:8px;border-right:1px solid var(--line);margin-right:2px}
+.web .addr{flex:1;min-width:120px;height:26px;border:1px solid var(--line);border-radius:7px;background:#fff;display:flex;align-items:center;gap:7px;padding:0 10px;font-size:11px;color:var(--ink)}
+.web .addr svg{width:13px;height:13px;color:var(--muted)}
+.web .sw{position:relative;width:30px;height:17px;border-radius:99px;background:var(--line);flex:0 0 auto}
+.web .sw.on{background:var(--navy)}
+.web .sw::after{content:'';position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.web .sw.on::after{transform:translateX(13px)}
+.web .sel{height:24px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink-2);font-size:10.5px;padding:0 6px;min-width:74px;display:flex;align-items:center;justify-content:space-between}
+.web .rng{width:64px;height:4px;border-radius:4px;background:var(--line);position:relative}
+.web .rng i{position:absolute;left:0;top:0;height:4px;width:52%;border-radius:4px;background:var(--navy)}
+.web .rng::after{content:'';position:absolute;left:52%;top:-4px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--navy);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.web .vsep{width:1px;height:15px;background:var(--line);flex:0 0 1px}
+.web .pct{min-width:30px;font-size:10px;color:var(--muted)}
+.web .page{flex:1;position:relative;background:linear-gradient(180deg,#fcfdff,#f4f8fd);padding:22px 30px;overflow:hidden}
+.web .booktitle{font-size:17px;font-weight:700;color:#33343a;margin:0 0 4px}
+.web .bookmeta{font-size:10px;color:#a3a3ab;margin-bottom:18px}
+.web .para{font-size:12px;line-height:2.1;color:#4b4c54;max-width:640px;margin-bottom:10px}
+.web .pagec{position:absolute;right:22px;bottom:16px;font-size:10px;color:#a3a3ab}
+
+/* ==================== ④ 设置中心 ==================== */
+.set{width:500px;height:640px;background:var(--cream)}
+.set .tabs-nav{flex:0 0 auto;display:flex;gap:4px;padding:7px 9px;background:var(--cream-2);border-bottom:1px solid var(--line)}
+.set .tabs-nav div{height:30px;padding:0 13px;border-radius:8px;display:flex;align-items:center;font-size:11.5px;font-weight:600;color:var(--ink-2)}
+.set .tabs-nav div.on{background:#fff;color:var(--navy-d);border:1px solid var(--navy);box-shadow:0 2px 8px rgba(90,140,190,.07)}
+.set .content{padding:12px 14px;flex:1;overflow:hidden}
+.set .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 13px;margin-bottom:9px}
+.set .row{display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 0;border-bottom:1px solid var(--line-2);font-size:11px}
+.set .row:last-child{border-bottom:none}
+.set .row .l{flex:0 0 116px;color:var(--ink);font-weight:600}
+.set .row .c{flex:1;min-width:0;display:flex;align-items:center;gap:7px;color:var(--ink-2)}
+.set .badge{min-width:104px;text-align:center;height:26px;border:1px solid var(--line);border-radius:7px;background:var(--cream-2);display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--ink)}
+.set .hint{font-size:10px;color:var(--muted)}
+.set .sw2{position:relative;width:32px;height:18px;border-radius:99px;background:var(--line);flex:0 0 auto}
+.set .sw2.on{background:var(--navy)}
+.set .sw2::after{content:'';position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.set .sw2.on::after{transform:translateX(14px)}
+</style>
+</head>
+<body>
+
+<h1>白色 + 浅蓝 · 全套页面设计稿 v6</h1>
+<p class="lead">纯白底 + 浅蓝点缀。按钮不再是整块蓝色填充，改为白底 + 淡蓝描边 + 蓝字（登录、打开、生成二维码、选中标签）；蓝色仅保留在描边、文字、图标与会员卡上。布局沿用 v3 重排结果，功能与窗口尺寸不变。</p>
+<div class="swatches">
+  <span class="sw"><i style="background:#ffffff"></i>纯白底 #FFFFFF</span>
+  <span class="sw"><i style="background:#f7fbff"></i>浅蓝灰 #F7FBFF</span>
+  <span class="sw"><i style="background:#2e3038"></i>墨灰字 #2E3038</span>
+  <span class="sw"><i style="background:#7cb4e4"></i>浅蓝 #7CB4E4</span>
+  <span class="sw"><i style="background:#4a86c8"></i>深蓝字底 #4A86C8</span>
+  <span class="sw"><i style="background:#eef6fd"></i>浅蓝底 #EEF6FD</span>
+  <span class="sw"><i style="background:#b5534a"></i>暖红 #B5534A</span>
+</div>
+
+<div class="stage">
+
+  <!-- ============ ① 登录页 ============ -->
+  <div>
+    <p class="cap">① 登录 / 注册<span>品牌区 / 表单 / 底部 三段式</span></p>
+    <div class="device" style="width:480px;height:660px">
+      <div class="topbar">
+        <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z"/><path d="M12 6.5v13"/></svg></div>
+        <div class="bname">网页设置<small>WEBPAGE SETTING</small></div>
+        <div class="grow"></div><div class="state">未登录</div><div class="winbtns"><i>—</i><i>×</i></div>
+      </div>
+      <div class="login">
+        <div class="login-brand">
+          <div class="brand-logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z"/><path d="M12 6.5v13"/><path d="M8.2 9.5c1.1-.4 2-.4 2.8.1"/></svg></div>
+          <h2>最适配微信读书的<br/><b>摸鱼软件</b></h2>
+          <div class="tag">新用户注册即送 1 天会员</div>
+          <p>登录后解锁完整功能 · 到期后可续费开通</p>
+        </div>
+        <div class="login-form">
+          <div class="tabs"><div class="on">登录</div><div>注册</div></div>
+          <div class="field-row focus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3-6 7-6s7 2.4 7 6"/></svg><input value="demo_user" /></div>
+          <div class="field-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input value="••••••••••" /></div>
+          <div class="btn-p">登 录</div>
+          <div class="foot">本地演示服务 · 验证码自动填入输入框</div>
+        </div>
+        <div class="login-svc"><span class="d"></span>本地服务运行中 · 端口 18921</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ② 账号中心 ============ -->
+  <div>
+    <p class="cap">② 账号中心<span>会员卡 / 套餐 / 功能宫格</span></p>
+    <div class="device" style="width:480px;height:660px">
+      <div class="topbar">
+        <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z"/><path d="M12 6.5v13"/></svg></div>
+        <div class="bname">账号中心<small>ACCOUNT CENTER</small></div>
+        <div class="grow"></div><div class="state vip">会员 · 23:59:12</div><div class="winbtns"><i>—</i><i>×</i></div>
+      </div>
+      <div class="acct">
+        <div class="acct-scroll">
+          <div class="vipcard">
+            <div class="vip-top"><div class="vip-avatar">D</div><div><div class="vip-name">demo_user</div><div class="vip-sub">账号 demo_user · 积分 41</div></div><div class="vip-out">退出</div></div>
+            <div class="vip-mid"><span class="lab">会员剩余</span><span class="vip-time">23:59:12</span></div>
+            <div class="bar"><i></i></div>
+          </div>
+
+          <div class="panel-t">开通会员<span class="more-link">到期时间由服务端判定</span></div>
+          <div class="plans">
+            <div class="plan hot"><span class="tag">推荐</span><div class="n">月卡</div><div class="p">¥9.90</div><div class="d">30 天</div></div>
+            <div class="plan"><div class="n">季卡</div><div class="p">¥25.00</div><div class="d">90 天</div></div>
+            <div class="plan"><div class="n">年卡</div><div class="p">¥68.00</div><div class="d">365 天</div></div>
+          </div>
+          <div class="pay-row">
+            <div class="ch on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/></svg>微信支付</div>
+            <div class="ch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h3"/></svg>支付宝</div>
+          </div>
+          <div class="buy">生成支付二维码</div>
+          <div class="qrrow">
+            <div class="qr"><svg viewBox="0 0 21 21" style="image-rendering:pixelated"><rect width="21" height="21" fill="#fff"/><g fill="#2e3038"><path d="M1 1h7v7H1zM2 2h5v5H2z" fill-rule="evenodd"/><rect x="3" y="3" width="3" height="3"/><path d="M13 1h7v7h-7zM14 2h5v5h-5z" fill-rule="evenodd"/><rect x="15" y="3" width="3" height="3"/><path d="M1 13h7v7H1zM2 14h5v5H2z" fill-rule="evenodd"/><rect x="3" y="15" width="3" height="3"/><rect x="10" y="1" width="1" height="2"/><rect x="12" y="10" width="2" height="1"/><rect x="9" y="9" width="2" height="2"/><rect x="12" y="12" width="2" height="2"/><rect x="16" y="10" width="1" height="2"/><rect x="18" y="12" width="2" height="2"/><rect x="9" y="16" width="2" height="1"/><rect x="13" y="17" width="2" height="2"/><rect x="17" y="16" width="1" height="2"/><rect x="11" y="13" width="1" height="2"/></g></svg></div>
+            <div class="qrinfo"><strong>月卡 · ¥9.90</strong><div class="no">订单号 2026111916001234a1b2c3</div><div class="tip">扫码后点下方按钮确认到账</div></div>
+          </div>
+          <div class="confirm">模拟支付完成</div>
+
+          <div class="panel-t">更多功能</div>
+          <div class="tools">
+            <div class="tool"><div class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h10"/></svg></div><div class="tx"><b>兑换码</b><span>输入码延长会员</span></div><div class="go">›</div></div>
+            <div class="tool"><div class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M5 8l7-5 7 5"/></svg></div><div class="tx"><b>每日签到</b><span>+1 积分</span></div><div class="go">›</div></div>
+            <div class="tool"><div class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div><div class="tx"><b>订单记录</b><span>2 条 · 已支付 1</span></div><div class="go">›</div></div>
+            <div class="tool"><div class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.5 6.5H21l-5.5 4 2 6.5L12 16l-5.5 4 2-6.5L3 9.5h6.5z"/></svg></div><div class="tx"><b>会员校验</b><span>测试付费门禁</span></div><div class="go">›</div></div>
+          </div>
+        </div>
+        <div class="acct-foot"><span class="d"></span>本地用户服务运行中 · 端口 18921<em>客户端仅同步状态</em></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ③ 网页浏览主页 ============ -->
+  <div>
+    <p class="cap">③ 网页浏览主页<span>工具条分组 · 低显眼</span></p>
+    <div class="device web">
+      <div class="chrome"><div class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 15-6-6-6 6"/></svg></div><span class="name">网页模式</span><div class="grow" style="flex:1"></div><span>收起</span></div>
+      <div class="trow btnrow">
+        <div class="navgrp"><div class="btn-o">后退</div><div class="btn-o">前进</div><div class="btn-o">主页</div></div>
+        <div class="addr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>https://weread.qq.com/web/reader/…</div>
+        <div class="btn-p">打开</div>
+      </div>
+      <div class="trow">
+        <span>纯文字</span><div class="sw on"></div><div class="sel">去背景 ▾</div>
+        <div style="width:24px;height:22px;border:1px solid var(--line);border-radius:6px;background:#fff"></div>
+        <span>字透</span><div class="rng"><i></i></div><span class="vsep"></span>
+        <span>窗透</span><div class="rng"><i></i></div><span class="pct">96%</span><span class="vsep"></span>
+        <span>缩放</span><div class="rng"><i style="width:60%"></i></div><span class="pct">100%</span><span class="vsep"></span>
+        <span>UA</span><div class="sel">桌面版 ▾</div>
+      </div>
+      <div class="page">
+        <div class="booktitle">安静的力量</div>
+        <div class="bookmeta">第一章 · 与自己相处</div>
+        <div class="para">真正的安静，不是远离城市的喧嚣，而是在心里修篱种菊。当一个人能够安静下来，才能听见内心深处的声音，才能在纷繁的世界里保持清醒。</div>
+        <div class="para">我们总以为，只有在无人打扰的地方才能找到平静。其实不然。平静是一种能力，它需要我们在喧嚣中练习，在忙碌中保持觉察，在每一次呼吸之间找回自己。</div>
+        <div class="para">学会与自己相处，是一生最重要的功课。它让我们不再惧怕独处，不再依赖外界的评价来确认自己的价值。</div>
+        <div class="pagec">— 12 / 268 —</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ④ 设置中心 ============ -->
+  <div>
+    <p class="cap">④ 设置中心<span>分组卡片</span></p>
+    <div class="device set">
+      <div class="topbar">
+        <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z"/><path d="M12 6.5v13"/></svg></div>
+        <div class="bname">网页设置</div><div class="grow"></div><div class="winbtns"><i>×</i></div>
+      </div>
+      <div class="tabs-nav"><div class="on">快捷键</div><div>网页设置</div><div>窗口控制</div><div>账号</div></div>
+      <div class="content">
+        <div class="card">
+          <p class="sec-t">全局快捷键</p>
+          <div class="row"><span class="l">隐藏窗口键</span><span class="c"><span class="badge">Alt + /</span><span class="hint">隐藏 / 显示窗口</span></span></div>
+          <div class="row"><span class="l">回到窗口键</span><span class="c"><span class="badge">Alt + .</span><span class="hint">焦点回到网页</span></span></div>
+          <div class="row"><span class="l">打开网页设置</span><span class="c"><span class="badge">Alt + ;</span><span class="hint">显示 / 隐藏设置</span></span></div>
+          <div class="row"><span class="l">切换工具条</span><span class="c"><span class="badge">Alt + T</span><span class="hint">收起 / 展开</span></span></div>
+        </div>
+        <div class="card">
+          <p class="sec-t">通 用</p>
+          <div class="row"><span class="l">开机启动</span><span class="c"><div class="sw2 on"></div><span class="hint">开机自动启动，由托盘唤起</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

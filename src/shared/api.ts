@@ -1,4 +1,12 @@
 import type { AppSettings, WindowCommand, WindowKind } from './index'
+import type { AuthApiCall, AuthResponse, AuthState } from './auth'
+
+export interface AuthServerInfo {
+  running: boolean
+  url: string
+  port: number
+  startedAt: number
+}
 
 export interface WebpageSettingApi {
   getSettings(): Promise<AppSettings>
@@ -7,7 +15,6 @@ export interface WebpageSettingApi {
   onCommand(cb: (command: WindowCommand) => void): () => void
 
   openWindow(kind: WindowKind): Promise<void>
-  focusWindow(kind: WindowKind): Promise<void>
   hideAll(): Promise<void>
   showAll(): Promise<void>
   toggleBoss(): Promise<void>
@@ -20,4 +27,15 @@ export interface WebpageSettingApi {
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   setOpacity(value: number): Promise<void>
+
+  // 账号 / 会员 / 支付
+  authGetState(): Promise<AuthState>
+  authApi<T = unknown>(call: AuthApiCall): Promise<AuthResponse<T>>
+  onAuthStateChange(cb: (state: AuthState) => void): () => void
+  authServerStatus(): Promise<AuthServerInfo>
+  authServerControl(action: 'start' | 'stop' | 'restart'): Promise<boolean>
+  openAccount(): Promise<void>
+  /** 登录/注册成功后直接进入网页浏览主页（账号窗口自动收起） */
+  authOpenWeb(): Promise<void>
+  logout(): Promise<void>
 }

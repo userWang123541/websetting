@@ -6,12 +6,15 @@ import type { AppSettings } from '../shared'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import appIcon from '../assets/app-icon.png'
 
-type Tab = 'shortcut' | 'web' | 'window'
+import { auth } from '../auth'
+
+type Tab = 'shortcut' | 'web' | 'window' | 'account'
 
 const tabs: { key: Tab; label: string }[] = [
   { key: 'shortcut', label: '快捷键' },
   { key: 'web', label: '网页设置' },
-  { key: 'window', label: '窗口控制' }
+  { key: 'window', label: '窗口控制' },
+  { key: 'account', label: '账号' }
 ]
 
 const tab = ref<Tab>('shortcut')
@@ -279,7 +282,7 @@ function reset(): void {
         </template>
 
         <!-- 窗口 -->
-        <template v-else>
+        <template v-else-if="tab === 'window'">
           <div class="card">
             <p class="section-title">窗口外观</p>
             <div class="row">
@@ -321,6 +324,34 @@ function reset(): void {
               <span class="label">设置</span>
               <div class="control">
                 <button class="btn small" @click="reset">恢复全部默认设置</button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 账号 -->
+        <template v-else>
+          <div class="card">
+            <p class="section-title">账号与会员</p>
+            <div class="row">
+              <span class="label">登录状态</span>
+              <div class="control">
+                <span class="badge">{{ auth.is_login ? (auth.is_vip ? '会员' : '已登录') : '未登录' }}</span>
+                <span class="hint">{{ auth.is_login ? auth.account : '登录后可同步会员状态' }}</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">本地服务端口</span>
+              <div class="control">
+                <input type="number" min="1024" max="65535" :value="settings.authPort" style="width: 100px; flex: 0 0 100px" @change="onNum('authPort', $event, 1024, 65535)" />
+                <button class="btn small" @click="window.api.openAccount()">打开账号中心</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">自动启动服务</span>
+              <div class="control">
+                <div class="switch" :class="{ on: settings.authAutoStart }" @click="toggle('authAutoStart')" />
+                <span class="hint">应用启动时自动拉起本地用户服务</span>
               </div>
             </div>
           </div>

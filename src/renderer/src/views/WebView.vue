@@ -1467,7 +1467,7 @@ onUnmounted(() => {
   <div
     class="win"
     :style="{
-      background: settings.textOnly ? 'transparent' : 'rgba(247, 248, 252, 0.97)',
+      background: settings.textOnly ? 'transparent' : 'rgba(255, 255, 255, 0.97)',
       position: 'relative'
     }"
   >
@@ -1491,7 +1491,7 @@ onUnmounted(() => {
     <!-- 工具条占据自身空间，网页在下方完整显示（对齐参考实现的 bounds 让位思路） -->
     <Transition name="toolbar">
       <div v-if="toolbarVisible" class="toolbar-stack">
-        <WindowChrome name="网页模式" :show-setting="false">
+        <WindowChrome name="网页模式">
           <!-- 箭头作为标题栏的子元素（no-drag），点击不会被拖动区域吞掉 -->
           <template #leading>
             <button class="toolbar-handle no-drag" title="点击收起工具条" @click="toggleToolbar">
@@ -1505,7 +1505,7 @@ onUnmounted(() => {
         <div class="toolbar-scroll">
         <div
           class="no-drag toolbar-row"
-          style="display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94)"
+          style="display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--surface-2)"
         >
           <button class="btn small" title="后退（Alt+←）" @click="goBack">后退</button>
           <button class="btn small" title="前进（Alt+→）" @click="goForward">前进</button>
@@ -1523,7 +1523,7 @@ onUnmounted(() => {
 
         <div
           class="no-drag toolbar-row"
-          style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94); font-size: 11px; color: #6c7488"
+          style="display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 11px; color: var(--muted)"
         >
           <span style="white-space: nowrap">纯文字</span>
           <div
@@ -1533,7 +1533,7 @@ onUnmounted(() => {
             @click="toggleTextOnly"
           />
           <select
-            style="width: 92px; flex: 0 0 92px; height: 24px"
+            style="width: 80px; flex: 0 0 80px; height: 24px"
             title="纯文字模式的处理方式"
             :value="settings.textOnlyMode"
             @change="onTextOnlyModeChange"
@@ -1545,7 +1545,7 @@ onUnmounted(() => {
             type="color"
             :value="settings.textOnlyColor"
             title="字色"
-            style="width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer"
+            style="width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer"
             @input="onTextOnlyColorInput"
           />
           <span style="white-space: nowrap">字透</span>
@@ -1555,48 +1555,42 @@ onUnmounted(() => {
             max="100"
             step="1"
             :value="settings.textOnlyOpacity"
-            style="width: 80px; flex: 0 0 80px"
+            style="width: 56px; flex: 0 0 56px"
             title="文字透明度"
             @input="onTextOnlyOpacityInput"
           />
-          <span style="min-width: 30px; font-variant-numeric: tabular-nums">{{ settings.textOnlyOpacity }}%</span>
-        </div>
-
-        <div
-          class="no-drag toolbar-row"
-          style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94); font-size: 11px; color: #6c7488"
-        >
-          <span style="white-space: nowrap">窗口透明度</span>
+          <span style="min-width: 28px; font-variant-numeric: tabular-nums">{{ settings.textOnlyOpacity }}%</span>
+          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
+          <span style="white-space: nowrap">窗透</span>
           <input
             type="range"
             :min="OPACITY_MIN"
             :max="OPACITY_MAX"
             step="0.01"
             :value="settings.opacity"
-            style="width: 120px; flex: 0 0 120px"
+            style="width: 60px; flex: 0 0 60px"
             title="拖动调节窗口透明度"
             @input="onOpacityInput"
           />
-          <span style="min-width: 34px; font-variant-numeric: tabular-nums">{{ Math.round(settings.opacity * 100) }}%</span>
-          <span style="width: 1px; height: 16px; background: #e2e6f0; margin: 0 2px" />
-          <span style="white-space: nowrap">页面缩放</span>
+          <span style="min-width: 32px; font-variant-numeric: tabular-nums">{{ Math.round(settings.opacity * 100) }}%</span>
+          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
+          <span style="white-space: nowrap">缩放</span>
           <input
             type="range"
             min="0.1"
             max="5"
             step="0.05"
             :value="settings.webZoom"
-            style="width: 96px; flex: 0 0 96px"
+            style="width: 60px; flex: 0 0 60px"
             @input="onZoomInput"
           />
-          <span style="min-width: 34px; font-variant-numeric: tabular-nums">{{ Math.round(settings.webZoom * 100) }}%</span>
-          <span style="width: 1px; height: 16px; background: #e2e6f0; margin: 0 2px" />
+          <span style="min-width: 32px; font-variant-numeric: tabular-nums">{{ Math.round(settings.webZoom * 100) }}%</span>
+          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
           <span style="white-space: nowrap">UA</span>
-          <select style="width: 116px; flex: 0 0 116px; height: 24px" :value="settings.userAgent" @change="onUaChange">
+          <select style="width: 92px; flex: 0 0 92px; height: 24px" :value="settings.userAgent" @change="onUaChange">
             <option value="desktop">桌面版</option>
             <option value="mobile">移动版</option>
           </select>
-          <span style="flex: 1; min-width: 8px" />
         </div>
         </div>
       </div>
@@ -1623,14 +1617,14 @@ onUnmounted(() => {
       />
       <div
         v-if="loading && toolbarVisible"
-        style="position: absolute; top: 4px; left: 50%; transform: translateX(-50%); font-size: 10px; color: #8b91a3"
+        style="position: absolute; top: 4px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted)"
       >
         加载中…
       </div>
       <div
         v-if="loadError"
         class="no-drag"
-        style="position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #fff2f2; border-bottom: 1px solid #f3d6d6; color: #b34747; font-size: 11px; z-index: 12"
+        style="position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #fdf1f0; border-bottom: 1px solid #f0d5d2; color: var(--danger); font-size: 11px; z-index: 12"
       >
         <span>页面加载失败：{{ loadError }}</span>
         <span style="opacity: 0.8">网址需写完整域名，例如 weread.qq.com</span>
@@ -1643,3 +1637,62 @@ onUnmounted(() => {
     <ResizeEdges />
   </div>
 </template>
+
+<style scoped>
+/* 工具条浅色化：纯白底 + 淡蓝描边按钮，只覆盖外观，不改任何绑定与尺寸逻辑 */
+.toolbar-stack :deep(.btn) {
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--navy-deep);
+  font-size: 11px;
+  font-weight: 600;
+}
+.toolbar-stack :deep(.btn:hover) {
+  background: var(--navy-soft);
+  color: var(--navy-deep);
+  border-color: var(--navy);
+}
+.toolbar-stack :deep(.btn.primary) {
+  background: #fff;
+  color: var(--navy-deep);
+  border-color: var(--navy);
+}
+.toolbar-stack :deep(.btn.primary:hover) {
+  background: var(--navy-soft);
+}
+.toolbar-stack :deep(input[type='text']),
+.toolbar-stack :deep(select) {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+}
+.toolbar-stack :deep(input[type='text'])::placeholder {
+  color: #b0b0b8;
+}
+.toolbar-stack :deep(input[type='text']:focus),
+.toolbar-stack :deep(select:focus) {
+  border-color: var(--navy);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(124, 180, 228, 0.12);
+}
+.toolbar-stack :deep(select option) {
+  color: var(--text);
+  background: #fff;
+}
+.toolbar-stack :deep(.switch) {
+  background: #dbe5f0;
+}
+.toolbar-stack :deep(.switch.on) {
+  background: var(--navy);
+}
+.toolbar-stack :deep(input[type='range']) {
+  background: var(--line);
+}
+.toolbar-stack :deep(input[type='range']::-webkit-slider-thumb) {
+  background: var(--navy);
+}
+</style>
