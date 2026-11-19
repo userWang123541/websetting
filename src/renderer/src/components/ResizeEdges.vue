@@ -12,6 +12,8 @@ import { ref } from 'vue'
  */
 type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
+const EDGES: Edge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+
 const dragging = ref<Edge | null>(null)
 let lastX = 0
 let lastY = 0
@@ -55,57 +57,11 @@ function onUp(event: PointerEvent): void {
 
 <template>
   <div
-    class="rz rz-n"
-    @pointerdown="onDown($event, 'n')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-s"
-    @pointerdown="onDown($event, 's')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-e"
-    @pointerdown="onDown($event, 'e')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-w"
-    @pointerdown="onDown($event, 'w')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-ne"
-    @pointerdown="onDown($event, 'ne')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-nw"
-    @pointerdown="onDown($event, 'nw')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-se"
-    @pointerdown="onDown($event, 'se')"
-    @pointermove="onMove"
-    @pointerup="onUp"
-    @pointercancel="onUp"
-  />
-  <div
-    class="rz rz-sw"
-    @pointerdown="onDown($event, 'sw')"
+    v-for="edge in EDGES"
+    :key="edge"
+    class="rz"
+    :class="`rz-${edge}`"
+    @pointerdown="onDown($event, edge)"
     @pointermove="onMove"
     @pointerup="onUp"
     @pointercancel="onUp"
@@ -118,6 +74,8 @@ function onUp(event: PointerEvent): void {
   z-index: 30;
   touch-action: none;
   user-select: none;
+  /* 缩放热区必须显式 no-drag：否则会落在标题栏/顶部拖动带的热区内，鼠标事件被系统拖窗吞掉 */
+  -webkit-app-region: no-drag;
 }
 .rz-n {
   top: 0;

@@ -1,10 +1,9 @@
 import { app, BrowserWindow, powerMonitor, screen, shell, webContents } from 'electron'
 import { execFile } from 'node:child_process'
-import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
-import { IPC, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
+import { IPC, DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
 import type { AppSettings, WindowBounds, WindowCommand, WindowKind } from '../shared'
 
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
@@ -14,7 +13,7 @@ const DEV_URL = process.env.ELECTRON_RENDERER_URL
 const BASE: Record<WindowKind, { width: number; height: number }> = {
   // 两个窗口都不设最小尺寸：窗口本身是 frameless+transparent，系统级边缘缩放
   // 不可用（见 WebView 的自定义边缘缩放），这里不再额外限制
-  setting: { width: 900, height: 620 },
+  setting: { width: 500, height: 700 },
   web: { width: 1000, height: 700 }
 }
 
@@ -109,11 +108,9 @@ function onWebBlur(win: BrowserWindow): void {
 }
 
 export function clampOpacity(value: number): number {
-  return Math.min(1, Math.max(0.15, value))
-}
-
-export function isBossHidden(): boolean {
-  return bossHidden
+  // 非有限值直接回退默认透明度：win.setOpacity(NaN) 会抛异常
+  if (!Number.isFinite(value)) return DEFAULT_SETTINGS.opacity
+  return Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, value))
 }
 
 export function setQuitting(value: boolean): void {
@@ -252,11 +249,20 @@ function initialBounds(kind: WindowKind): WindowBounds {
     Number.isFinite(saved.x) &&
     Number.isFinite(saved.y) &&
     Number.isFinite(saved.width) &&
-    Number.isFinite(saved.height)
+    Number.isFinite(saved.height) &&
+    saved.width > 0 &&
+    saved.height > 0
   ) {
-    const rect = { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
-    // 用户要求：保存过的位置/大小必须原样恢复，一个像素都不动
-    // （停靠在屏幕边缘/压住任务栏的底部悬浮条形态也原样保留）
+    const rect = {
+      x: saved.x,
+      y: saved.y,
+      width: kind === 'setting' ? Math.min(saved.width, base.width) : saved.width,
+      // 设置窗口内容较多，高度不允许低于默认值，否则一打开就出现滚动条。
+      // 用户手动拖得更高时保留其高度，拖矮过的值则提升回默认高度。
+      height: kind === 'setting' ? Math.max(saved.height, base.height) : saved.height
+    }
+    // 位置原样恢复，一个像素都不动（停靠在屏幕边缘/压住任务栏的形态也保留）；
+    // 尺寸按上面的规则处理：设置窗口宽度封顶、高度保底，其余窗口原样恢复
     if (touchesAnyDisplay(rect)) return { ...rect }
     // 显示器被拔掉 / 分辨率大改导致位置在所有屏幕上完全看不到：
     // 钳回主屏工作区，保证能看见、能拖动
@@ -280,6 +286,30 @@ function initialBounds(kind: WindowKind): WindowBounds {
     y: Math.round(area.y + area.height - base.height),
     width: base.width,
     height: base.height
+  }
+}
+
+/** show() 期间系统可能改动窗口矩形（压在任务栏上的窄条会被往下推）：
+ *  从隐藏恢复时放回隐藏前的精确位置。 */
+function restoreHiddenBounds(kind: WindowKind, win: BrowserWindow): void {
+  const wanted = hiddenBounds.get(kind)
+  if (!wanted || !touchesAnyDisplay(wanted)) return
+  const now = win.getBounds()
+  if (
+    now.x === wanted.x &&
+    now.y === wanted.y &&
+    now.width === wanted.width &&
+    now.height === wanted.height
+  ) {
+    return
+  }
+  logTrace(
+    `[show] ${kind} 系统改动了位置 (${now.x},${now.y},${now.width}x${now.height}) -> 还原 (${wanted.x},${wanted.y},${wanted.width}x${wanted.height})`
+  )
+  try {
+    win.setBounds(wanted)
+  } catch {
+    /* ignore */
   }
 }
 
@@ -362,18 +392,6 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   win.webContents.on('render-process-gone', () => {
     console.error('[renderer] 渲染进程异常退出', kind)
   })
-  // 纯文字模式诊断：渲染层打出的 [textonly-diag] 日志落盘，便于排查
-  // 「设置了黑字但页面看不到/颜色不对」一类问题（用户无需特殊操作）
-  win.webContents.on('console-message', (_event, _level, message) => {
-    if (typeof message === 'string' && message.includes('[textonly-diag]')) {
-      try {
-        const line = `${new Date().toISOString()} [${kind}] ${message}\n`
-        fs.appendFileSync(path.join(app.getPath('userData'), 'diag.log'), line)
-      } catch {
-        /* ignore */
-      }
-    }
-  })
 
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
@@ -395,7 +413,15 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     }
   })
 
-  win.on('closed', () => windows.delete(kind))
+  win.on('closed', () => {
+    windows.delete(kind)
+    // 窗口已销毁：清掉隐藏位置缓存。否则关闭后重新创建的窗口会被 showAll
+    // 当成「刚从小条隐藏」，用很久以前的坐标覆盖保存的最新位置。
+    hiddenBounds.delete(kind)
+    const timer = saveTimers.get(kind)
+    if (timer) clearTimeout(timer)
+    saveTimers.delete(kind)
+  })
   // 隐藏瞬间记下精确矩形：show() 之后系统可能把窗口挪进任务栏区域
   win.on('hide', () => {
     hiddenBounds.set(kind, win.getBounds())
@@ -523,21 +549,7 @@ export function showAll(): void {
         // 只有从隐藏状态显示时才还原到隐藏前的位置（含压住任务栏的窄条形态）。
         // 窗口本来就可见（例如按 Alt+. 只是拉回前台）时不能还原：hiddenBounds 是
         // 上一次隐藏时的旧位置，可能在另一块显示器，会把用户刚拖到本机屏幕的窗口挪回去。
-        const wanted = hiddenBounds.get(kind)
-        if (wanted && touchesAnyDisplay(wanted)) {
-          const now = win.getBounds()
-          if (
-            now.x !== wanted.x ||
-            now.y !== wanted.y ||
-            now.width !== wanted.width ||
-            now.height !== wanted.height
-          ) {
-            logTrace(
-              `[show] ${kind} 系统改动了位置 (${now.x},${now.y},${now.width}x${now.height}) -> 还原 (${wanted.x},${wanted.y},${wanted.width}x${wanted.height})`
-            )
-            win.setBounds(wanted)
-          }
-        }
+        restoreHiddenBounds(kind, win)
       }
       // 锁屏/唤醒/显示器热插拔可能让旧坐标落到已失效的区域，显示前钳回可见区
       ensureOnScreen(win)
@@ -633,8 +645,9 @@ export async function getCursorPosition(): Promise<{ x: number; y: number } | nu
 }
 
 export function setCursorPosition(x: number, y: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
   void cursorScript(
-    `Add-Type -TypeDefinition '${CURSOR_TYPE}'; [Cur]::SetCursorPos(${x},${y}) | Out-Null`
+    `Add-Type -TypeDefinition '${CURSOR_TYPE}'; [Cur]::SetCursorPos(${Math.round(x)},${Math.round(y)}) | Out-Null`
   )
 }
 
@@ -719,7 +732,12 @@ export function applyAlwaysOnTop(value: boolean): void {
 
 export function applyAutoLaunch(value: boolean): void {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return
-  app.setLoginItemSettings({ openAtLogin: value, args: [] })
+  // 未打包时 process.execPath 是 electron.exe：必须把应用目录作为参数带上，
+  // 否则开机自启只会打开一个空的 Electron 进程。
+  app.setLoginItemSettings({
+    openAtLogin: value,
+    args: app.isPackaged ? [] : [app.getAppPath()]
+  })
 }
 
 subscribe((next: AppSettings, prev: AppSettings) => {

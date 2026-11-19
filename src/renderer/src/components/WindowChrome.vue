@@ -1,15 +1,7 @@
 <script setup lang="ts">
-import { settings, updateSettings } from '../store'
+import { settings } from '../store'
 
-defineProps<{ name: string }>()
-
-async function togglePin(): Promise<void> {
-  await updateSettings({ alwaysOnTop: !settings.alwaysOnTop })
-}
-
-function openSetting(): void {
-  window.api.focusWindow('setting')
-}
+defineProps<{ name: string; showSetting?: boolean }>()
 
 function close(): void {
   window.api.windowControl('close')
@@ -18,19 +10,12 @@ function close(): void {
 
 <template>
   <div class="chrome drag">
+    <slot name="leading" />
     <span class="name">{{ name }}</span>
     <span class="grow" />
     <div class="no-drag" style="display: flex; align-items: center; gap: 4px">
       <slot name="actions" />
-      <button
-        class="icon-btn"
-        :style="settings.alwaysOnTop ? 'color:#3c6cdf;background:rgba(60,108,223,.1)' : ''"
-        title="切换置顶"
-        @click="togglePin"
-      >
-        顶
-      </button>
-      <button class="icon-btn" title="打开网页设置" @click="openSetting">设</button>
+      <button v-if="showSetting" class="icon-btn" title="打开网页设置" @click="window.api.focusWindow('setting')">设</button>
       <button class="icon-btn close" title="关闭窗口" @click="close">×</button>
     </div>
   </div>

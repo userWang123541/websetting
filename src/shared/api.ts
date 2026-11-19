@@ -12,7 +12,7 @@ export interface WebpageSettingApi {
   showAll(): Promise<void>
   toggleBoss(): Promise<void>
 
-  windowControl(action: 'hide' | 'close' | 'minimize'): Promise<void>
+  windowControl(action: 'hide' | 'close'): Promise<void>
   resizeWindow(width: number, height: number): Promise<void>
   /** 按边缘方向增量缩放当前窗口（edge 含 n/s/e/w 组合，如 'ne'）。 */
   resizeWindowBy(edge: string, dx: number, dy: number): Promise<void>

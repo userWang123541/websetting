@@ -209,25 +209,31 @@ if (!app.requestSingleInstanceLock()) {
           console.log('[selftest] 窗口层状态:', inspect)
         }
         if (process.env.WEBPAGE_SETTING_SELFTEST_TOOLBAR === '1') {
-          await win?.webContents.executeJavaScript(`
+          const clickHandle = async (): Promise<string> => {
+            const result = await win?.webContents.executeJavaScript(`
+              (function () {
+                const el = document.querySelector('.toolbar-handle');
+                if (!el) return 'no handle';
+                el.click();
+                return 'clicked';
+              })()
+            `)
+            await new Promise((resolve) => setTimeout(resolve, 250))
+            return String(result)
+          }
+          await clickHandle()
+          const collapsed = await win?.webContents.executeJavaScript(`
             (function () {
-              const el = document.querySelector('.toolbar-handle');
-              if (!el) return 'no handle';
-              const mk = (type, x, y, buttons) => new PointerEvent(type, {
-                bubbles: true, button: 0, buttons, pointerId: 1,
-                pointerType: 'mouse', clientX: x, clientY: y
-              });
-              el.dispatchEvent(mk('pointerdown', 100, 100, 1));
-              el.dispatchEvent(mk('pointerup', 100, 100, 0));
-              el.dispatchEvent(mk('pointerdown', 100, 100, 1));
-              el.dispatchEvent(mk('pointermove', 130, 120, 1));
-              el.dispatchEvent(mk('pointerup', 130, 120, 0));
-              return 'ok';
+              return (document.querySelector('.toolbar-stack') ? 'toolbar=visible' : 'toolbar=hidden') +
+                ' dragStrip=' + (document.querySelector('.drag-strip') ? 'present' : 'absent');
             })()
           `)
-          const after = win?.getBounds()
-          console.log('[selftest] 把手交互后窗口位置:', after ? `${after.x},${after.y}` : 'n/a')
-          await new Promise((resolve) => setTimeout(resolve, 450))
+          console.log('[selftest] 点击箭头收起后:', collapsed)
+          await clickHandle()
+          const expanded = await win?.webContents.executeJavaScript(
+            `document.querySelector('.toolbar-stack') ? 'toolbar=visible' : 'toolbar=hidden'`
+          )
+          console.log('[selftest] 再次点击箭头展开后:', expanded)
         }
         if (process.env.WEBPAGE_SETTING_SELFTEST_RESIZE === '1' && win) {
           showAll()

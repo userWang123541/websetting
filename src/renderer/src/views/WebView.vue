@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import WindowChrome from '../components/WindowChrome.vue'
 import { settings, updateSettings } from '../store'
-import { MOBILE_UA } from '../shared'
+import { MOBILE_UA, OPACITY_MAX, OPACITY_MIN } from '../shared'
 import type { WindowCommand } from '../shared'
 
 interface WebviewElement extends HTMLElement {
@@ -24,17 +24,18 @@ interface LoadFailEvent extends Event {
   isMainFrame: boolean
 }
 
-// 隐藏网页自身滚动条（右侧滑动条），不改网页布局
+// 隐藏网页自身滚动条（右侧滑动条），不改网页布局。
+// 用 adoptedStyleSheets 而不是 <style>：严格 CSP 的页面会拦标签注入。
 const WEB_HIDE_SCROLLBAR = `
 (function () {
-  var id = '__webpage_setting_hide_scrollbar';
-  var style = document.getElementById(id);
-  if (!style) {
-    style = document.createElement('style');
-    style.id = id;
-    (document.head || document.documentElement).appendChild(style);
+  var key = '__webpage_setting_scrollbar_sheet';
+  var sheet = window[key];
+  if (!sheet) {
+    try { sheet = new CSSStyleSheet(); } catch (e) { return 0; }
+    window[key] = sheet;
+    document.adoptedStyleSheets = (document.adoptedStyleSheets || []).concat([sheet]);
   }
-  style.textContent = '::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}*{scrollbar-width:none!important;-ms-overflow-style:none!important}';
+  sheet.replaceSync('::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}*{scrollbar-width:none!important;-ms-overflow-style:none!important}');
   return 1;
 })()
 `
@@ -49,15 +50,9 @@ const TEXT_ONLY_STYLE_SCRIPT = `
   var css = '';
   if (p.enabled) {
     var c = 'rgba(' + p.colorRgb[0] + ',' + p.colorRgb[1] + ',' + p.colorRgb[2] + ',' + p.opacity + ')';
-    var ts = 'none';
-    if (p.outline) {
-      var e = 'rgba(' + p.outlineRgb[0] + ',' + p.outlineRgb[1] + ',' + p.outlineRgb[2] + ',0.9)';
-      ts = '1px 1px 0 ' + e + ',-1px -1px 0 ' + e + ',1px -1px 0 ' + e + ',-1px 1px 0 ' + e + ',' +
-           '0 1px 0 ' + e + ',0 -1px 0 ' + e + ',1px 0 0 ' + e + ',-1px 0 0 ' + e + ',0 0 2px ' + e;
-    }
     css = 'html,body{background:transparent!important}' +
       '*,*::before,*::after{background-color:transparent!important;background-image:none!important;' +
-      'box-shadow:none!important;text-shadow:' + ts + '!important;color:' + c + '!important;' +
+      'box-shadow:none!important;text-shadow:none!important;color:' + c + '!important;' +
       '-webkit-text-fill-color:' + c + '!important}';
     if (p.mode === 'textOnly') {
       css += 'img,video,svg,picture,object,embed,iframe,figure{' +
@@ -174,26 +169,6 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
     // 安全阀：被当「文字」的像素超过一半，说明背景检测被内容带偏（映射反转），
     // 此时 d 只是本地副本，直接放弃、不写回，页面保持原样
     if (textCount / total > 0.55) return false;
-    // 描边：给透明像素做一圈邻域检测，紧挨文字像素的染成对比色（桌面歌词式描边）
-    if (p.outline) {
-      var snap = new Uint8ClampedArray(d);
-      var er = p.outlineRgb[0], eg = p.outlineRgb[1], eb = p.outlineRgb[2], ea = 230;
-      for (var yy = 0; yy < h; yy++) {
-        for (var xx = 0; xx < w; xx++) {
-          var i4 = (yy*w+xx)*4;
-          if (snap[i4+3] !== 0) continue;
-          var hit = false;
-          for (var dy = -1; dy <= 1 && !hit; dy++) {
-            for (var dx = -1; dx <= 1 && !hit; dx++) {
-              var nx = xx+dx, ny = yy+dy;
-              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-              if (snap[(ny*w+nx)*4+3] !== 0) hit = true;
-            }
-          }
-          if (hit) { d[i4] = er; d[i4+1] = eg; d[i4+2] = eb; d[i4+3] = ea; }
-        }
-      }
-    }
     if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
     var octx = ov.getContext('2d');
     if (!octx) return false;
@@ -366,14 +341,17 @@ interface AutoScrollStatus {
 const webview = ref<WebviewElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
 const address = ref(settings.webUrl)
+/** webview 的固定初始 src：之后的导航全部走显式 loadURL，避免改设置时
+ *  src 绑定和 loadURL 同时触发两次加载。 */
+const initialSrc = settings.webUrl
 const loading = ref(false)
 const loadError = ref('')
 const toolbarVisible = ref(true)
 const compact = ref(false)
 
 const userAgent = computed(() => (settings.userAgent === 'mobile' ? MOBILE_UA : ''))
-// 沉浸模式或窄窗口时，工具条启动即收起
-const autoHide = computed(() => settings.immersive || compact.value)
+// 窄窗口时工具条启动即收起
+const autoHide = computed(() => compact.value)
 
 function onResize(): void {
   compact.value = window.innerWidth < 560
@@ -387,11 +365,6 @@ function onResize(): void {
 function toggleToolbar(): void {
   toolbarVisible.value = !toolbarVisible.value
   scheduleLineSnap(450)
-}
-
-function toggleImmersive(): void {
-  const next = !settings.immersive
-  updateSettings({ immersive: next })
 }
 
 watch(autoHide, (value) => {
@@ -416,15 +389,13 @@ function onHandlePointerDown(event: PointerEvent): void {
   dragState = null
   suppressClick = false
   const el = event.currentTarget as HTMLElement
-  // 展开态也要抓指针：按钮只有 34x22，拖动过窗口后指针很容易偏出按钮，
-  // 不捕获的话 pointerup/click 会落到下面的标题栏，收起点击直接丢失
+  // 按钮只有 34x22，拖动过窗口后指针很容易偏出按钮，
+  // 不捕获的话 pointerup/click 会落到下面的网页，展开/收起点击直接丢失
   try {
     el.setPointerCapture(event.pointerId)
   } catch {
     /* 合成事件或不支持指针捕获时忽略 */
   }
-  // 工具条展开时收起按钮只负责点击；此时窗口可直接拖工具条，不再用按钮拖动
-  if (toolbarVisible.value) return
   // 用屏幕绝对坐标，不用 clientX/Y：窗口移动后视口原点跟着走，clientX 会反向漂移导致抖动
   dragState = {
     pointerId: event.pointerId,
@@ -454,7 +425,6 @@ function onHandlePointerMove(event: PointerEvent): void {
 }
 
 function releaseHandle(event: PointerEvent): void {
-  // 展开态没有 dragState，但 pointerdown 同样抓了指针，这里也要释放
   if (dragState && dragState.pointerId === event.pointerId) dragState = null
   const el = event.currentTarget as HTMLElement
   try {
@@ -528,21 +498,26 @@ function goForward(): void {
 
 function reload(): void {
   loadError.value = ''
-  webview.value?.reload()
+  try {
+    webview.value?.reload()
+  } catch {
+    /* 网页尚未就绪时忽略 */
+  }
 }
 
-function applyZoom(): void {
+function applyZoom(factor: number = settings.webZoom): void {
   try {
-    webview.value?.setZoomFactor(settings.webZoom)
+    webview.value?.setZoomFactor(factor)
   } catch {
     /* ignore */
   }
 }
 
 function onZoomInput(event: Event): void {
-  const value = Number((event.target as HTMLInputElement).value)
-  updateSettings({ webZoom: Math.min(5, Math.max(0.1, value)) })
-  applyZoom()
+  const value = Math.min(5, Math.max(0.1, Number((event.target as HTMLInputElement).value)))
+  updateSettings({ webZoom: value })
+  // 用滑块的新值直接应用，不等 updateSettings 的 IPC 往返结果，拖动即时生效
+  applyZoom(value)
   scheduleLineSnap(400)
 }
 
@@ -1166,7 +1141,9 @@ function stopAutoScroll(): void {
 function checkAutoScroll(): void {
   if (autoScrollBusy || autoScrollPaused || !settings.autoScroll) return
   void sendAutoScroll({ type: 'status' }).then((state) => {
-    if (!state?.present || state.running) return
+    // state 为 null 表示脚本暂时执行不了（页面正在导航/尚未就绪）：不要因此
+    // 关掉用户的自动播放开关，dom-ready 后会重新注入。
+    if (!state || !state.present || state.running) return
     if (!settings.autoScroll || autoScrollPaused) return
     void updateSettings({ autoScroll: false })
   })
@@ -1186,7 +1163,7 @@ function stopAutoScrollPolling(): void {
 
 /** 即时反馈不写盘，持久化交给 updateSettings。 */
 function onOpacityInput(event: Event): void {
-  const value = Math.min(1, Math.max(0.2, Number((event.target as HTMLInputElement).value)))
+  const value = Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, Number((event.target as HTMLInputElement).value)))
   window.api.setOpacity(value)
   updateSettings({ opacity: value })
 }
@@ -1313,63 +1290,28 @@ async function focusAddress(): Promise<void> {
   addressInput.value?.select()
 }
 
+/** 工具条按钮 title 里承诺的快捷键（网页内容获得焦点时由网页自己处理）。 */
+function onKeydown(event: KeyboardEvent): void {
+  const key = event.key.toLowerCase()
+  if (event.ctrlKey && key === 'l') {
+    event.preventDefault()
+    void focusAddress()
+  } else if (event.ctrlKey && key === 'r') {
+    event.preventDefault()
+    reload()
+  } else if (event.altKey && event.key === 'ArrowLeft') {
+    event.preventDefault()
+    goBack()
+  } else if (event.altKey && event.key === 'ArrowRight') {
+    event.preventDefault()
+    goForward()
+  }
+}
+
 function hexToRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.replace('#', ''), 16)
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
-
-// 注入后采集网页内部真实状态：样式表是否挂上、覆盖层参数、实际文字颜色。
-// 结果经 console.log('[textonly-diag]', ...) 由主进程落盘 diag.log
-const TEXT_ONLY_DIAG_SCRIPT = `
-(function () {
-  var sheet = window.__webpage_setting_text_sheet;
-  var rules = -1;
-  try { rules = sheet ? sheet.cssRules.length : -1; } catch (e) { rules = -2; }
-  var css0 = '';
-  try { css0 = sheet && sheet.cssRules.length ? sheet.cssRules[0].cssText.slice(0, 120) : ''; } catch (e) {}
-  var g = window.__webpage_setting_text_canvas;
-  var ovInfo = [];
-  if (g) {
-    for (var i = 0; i < g.overlays.length; i++) {
-      var o = g.overlays[i];
-      ovInfo.push({ w: o.width, h: o.height, op: o.style.opacity, srcOp: o.__src ? o.__src.style.opacity : null });
-    }
-  }
-  var params = g && g.params ? JSON.stringify({ en: g.params.enabled, m: g.params.mode, c: g.params.colorRgb, o: g.params.opacity, ol: g.params.outline }) : 'none';
-  var bodyBg = '', textColor = '', canvases = [];
-  try { bodyBg = getComputedStyle(document.body).backgroundColor; } catch (e) { bodyBg = 'err'; }
-  try {
-    var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-    var n;
-    while ((n = walker.nextNode())) {
-      if (n.textContent.trim().length > 4) {
-        var st = getComputedStyle(n.parentElement);
-        textColor = st.color + '/' + st.webkitTextFillColor + '@' + n.parentElement.tagName;
-        break;
-      }
-    }
-  } catch (e) { textColor = 'err'; }
-  try {
-    var list = document.querySelectorAll('canvas');
-    for (var j = 0; j < list.length && j < 6; j++) {
-      var c = list[j];
-      canvases.push({ w: c.width, h: c.height, op: c.style.opacity, cls: String(c.className || '').slice(0, 30) });
-    }
-  } catch (e) {}
-  return JSON.stringify({
-    url: location.href.slice(0, 70),
-    vis: document.visibilityState,
-    sheets: (document.adoptedStyleSheets || []).length,
-    rules: rules,
-    css0: css0,
-    overlays: ovInfo,
-    params: params,
-    bodyBg: bodyBg,
-    textColor: textColor,
-    canvases: canvases
-  });
-})()
-`
 
 /** 把纯文字模式的样式与画布覆盖层同步到网页；关闭时两条脚本各自清理还原。 */
 async function syncTextOnly(): Promise<void> {
@@ -1377,8 +1319,6 @@ async function syncTextOnly(): Promise<void> {
   if (!el || typeof el.executeJavaScript !== 'function') return
   const enabled = settings.textOnly
   const [r, g, b] = hexToRgb(settings.textOnlyColor)
-  // 描边色按字色亮度自动取反：亮字配黑边、暗字配白边
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b
   const payload = JSON.stringify({
     enabled,
     cmd: enabled ? 'apply' : 'stop',
@@ -1387,17 +1327,13 @@ async function syncTextOnly(): Promise<void> {
     // textOnlyOpacity 是 0~100 刻度：先按 100 钳制再换算成 0~1。
     // 之前误写成 Math.min(1, ...)，任何 ≥1 的值都被钳成 1 再 /100，
     // 导致字透恒为 0.01（1% 不透明），字怎么设都看不见。
-    opacity: Math.min(100, Math.max(0, settings.textOnlyOpacity)) / 100,
-    outline: settings.textOnlyOutline,
-    outlineRgb: lum > 128 ? [0, 0, 0] : [255, 255, 255]
+    opacity: Math.min(100, Math.max(0, settings.textOnlyOpacity)) / 100
   })
   try {
     await el.executeJavaScript(TEXT_ONLY_STYLE_SCRIPT.replace('__PARAMS__', payload))
     await el.executeJavaScript(TEXT_ONLY_CANVAS_SCRIPT.replace('__PARAMS__', payload))
-    const diag = await el.executeJavaScript(TEXT_ONLY_DIAG_SCRIPT)
-    console.log('[textonly-diag]', diag)
-  } catch (e) {
-    console.log('[textonly-diag]', JSON.stringify({ injectFail: String(e) }))
+  } catch {
+    /* 页面尚未就绪时忽略，dom-ready / 显示时还会重新同步 */
   }
 }
 
@@ -1439,7 +1375,7 @@ watch(
     try {
       webview.value?.loadURL(value)
     } catch {
-      /* src 属性变化也会触发导航 */
+      /* 网页尚未就绪时忽略 */
     }
   }
 )
@@ -1455,7 +1391,7 @@ watch(() => settings.webZoom, () => {
 })
 
 watch(
-  () => [settings.textOnly, settings.textOnlyMode, settings.textOnlyColor, settings.textOnlyOpacity, settings.textOnlyOutline] as const,
+  () => [settings.textOnly, settings.textOnlyMode, settings.textOnlyColor, settings.textOnlyOpacity] as const,
   () => syncTextOnly()
 )
 
@@ -1504,6 +1440,7 @@ function onVisibilityChange(): void {
 
 onMounted(() => {
   disposeCommand = window.api.onCommand(onCommand)
+  window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (settings.lineSnap) startLineSnapPolling()
@@ -1520,6 +1457,7 @@ onUnmounted(() => {
   stopLineSnapPolling()
   stopAutoScrollPolling()
   stopAutoScroll()
+  window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
@@ -1533,41 +1471,44 @@ onUnmounted(() => {
       position: 'relative'
     }"
   >
-    <!-- 左上角按钮：收起时点开工具条、可按住拖动窗口；展开时只点击收起工具条 -->
-    <button
-      class="toolbar-handle no-drag"
-      :class="{ 'is-hidden': !toolbarVisible }"
-      :title="toolbarVisible ? '点击收起工具条' : '点击展开工具条；按住拖动可移动窗口'"
-      @pointerdown="onHandlePointerDown"
-      @pointermove="onHandlePointerMove"
-      @pointerup="onHandlePointerUp"
-      @pointercancel="onHandlePointerCancel"
-      @click="onHandleClick"
-    >
-      <svg v-if="toolbarVisible" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m18 15-6-6-6 6" />
-      </svg>
-      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-    </button>
+    <!-- 收起状态：顶部透明拖动带负责移动窗口。箭头只负责点击展开（按住拖动也可移动） -->
+    <div v-if="!toolbarVisible" class="drag-strip">
+      <button
+        class="toolbar-handle no-drag is-hidden"
+        title="点击展开工具条；按住拖动可移动窗口"
+        @pointerdown="onHandlePointerDown"
+        @pointermove="onHandlePointerMove"
+        @pointerup="onHandlePointerUp"
+        @pointercancel="onHandlePointerCancel"
+        @click="onHandleClick"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+    </div>
 
     <!-- 工具条占据自身空间，网页在下方完整显示（对齐参考实现的 bounds 让位思路） -->
     <Transition name="toolbar">
       <div v-if="toolbarVisible" class="toolbar-stack">
-        <WindowChrome name="网页模式">
-          <template #actions>
-            <button class="btn small" :disabled="loading" @click="reload">刷新</button>
+        <WindowChrome name="网页模式" :show-setting="false">
+          <!-- 箭头作为标题栏的子元素（no-drag），点击不会被拖动区域吞掉 -->
+          <template #leading>
+            <button class="toolbar-handle no-drag" title="点击收起工具条" @click="toggleToolbar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m18 15-6-6-6 6" />
+              </svg>
+            </button>
           </template>
         </WindowChrome>
 
+        <div class="toolbar-scroll">
         <div
           class="no-drag toolbar-row"
           style="display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #e6e9f1; background: rgba(255,255,255,.94)"
         >
           <button class="btn small" title="后退（Alt+←）" @click="goBack">后退</button>
           <button class="btn small" title="前进（Alt+→）" @click="goForward">前进</button>
-          <button class="btn small" title="刷新（Ctrl+R）" @click="reload">刷新</button>
           <button class="btn small" title="主页" @click="goHome">主页</button>
           <input
             ref="addressInput"
@@ -1619,13 +1560,6 @@ onUnmounted(() => {
             @input="onTextOnlyOpacityInput"
           />
           <span style="min-width: 30px; font-variant-numeric: tabular-nums">{{ settings.textOnlyOpacity }}%</span>
-          <span style="white-space: nowrap">描边</span>
-          <div
-            class="switch"
-            :class="{ on: settings.textOnlyOutline }"
-            title="文字加对比色描边，任何背景都清晰"
-            @click="updateSettings({ textOnlyOutline: !settings.textOnlyOutline })"
-          />
         </div>
 
         <div
@@ -1635,8 +1569,8 @@ onUnmounted(() => {
           <span style="white-space: nowrap">窗口透明度</span>
           <input
             type="range"
-            min="0.2"
-            max="1"
+            :min="OPACITY_MIN"
+            :max="OPACITY_MAX"
             step="0.01"
             :value="settings.opacity"
             style="width: 120px; flex: 0 0 120px"
@@ -1663,9 +1597,7 @@ onUnmounted(() => {
             <option value="mobile">移动版</option>
           </select>
           <span style="flex: 1; min-width: 8px" />
-          <button class="btn small" :class="{ primary: settings.immersive }" @click="toggleImmersive">
-            {{ settings.immersive ? '退出沉浸' : '沉 浸' }}
-          </button>
+        </div>
         </div>
       </div>
     </Transition>
@@ -1673,7 +1605,7 @@ onUnmounted(() => {
     <div class="win-body">
       <webview
         ref="webview"
-        :src="settings.webUrl"
+        :src="initialSrc"
         :useragent="userAgent"
         allowpopups
         :style="{
@@ -1684,6 +1616,7 @@ onUnmounted(() => {
         }"
         @dom-ready="onDomReady"
         @did-navigate="onNavigated"
+        @did-navigate-in-page="onNavigated"
         @did-fail-load="onLoadFail"
         @did-start-loading="onStartLoading"
         @did-stop-loading="onStopLoading"

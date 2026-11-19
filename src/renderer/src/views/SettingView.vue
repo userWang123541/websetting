@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { flash, settings, status, updateSettings } from '../store'
-import { DEFAULT_SETTINGS } from '../shared'
-import type { AppSettings, WindowKind } from '../shared'
+import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
+import type { AppSettings } from '../shared'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import appIcon from '../assets/app-icon.png'
 
@@ -38,7 +38,7 @@ function toggle(key: keyof AppSettings): void {
 const shortcutFields: { key: keyof AppSettings; label: string; hint: string }[] = [
   { key: 'bossKey', label: '隐藏窗口键', hint: '隐藏 / 显示网页设置窗口' },
   { key: 'focusKey', label: '鼠标焦点回到窗口', hint: '鼠标焦点回到网页，可用上下键控制网页' },
-  { key: 'settingKey', label: '设置窗口键', hint: '切换设置窗口显示 / 隐藏' },
+  { key: 'settingKey', label: '打开网页设置', hint: '按下后显示或隐藏网页设置窗口' },
   { key: 'toolbarKey', label: '切换工具条', hint: '显示 / 收起网页工具条' }
 ]
 
@@ -64,6 +64,14 @@ function toAccelerator(event: KeyboardEvent): string | null {
     else if (/^F\d{1,2}$/.test(key)) main = key
     else if (key.length === 1 && ".,/;'[]\\-=".includes(key)) main = key
     else return null
+  }
+  // 全局快捷键至少要带 Ctrl/Alt/Meta（或 F1-F24）：注册单个字母/方向键会
+  // 在整个系统范围内吞掉该按键，导致其它程序里无法输入。
+  if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+    if (!/^F([1-9]|1[0-9]|2[0-4])$/.test(main)) {
+      flash('快捷键需要包含 Ctrl 或 Alt')
+      return null
+    }
   }
   parts.push(main)
   return parts.join('+')
@@ -95,34 +103,26 @@ function applyWindowSize(): void {
   flash(`窗口已设为 ${width} × ${height}`)
 }
 
+function syncWinSize(): void {
+  const saved = settings.bounds?.web
+  if (!saved) return
+  winSize.width = saved.width
+  winSize.height = saved.height
+}
+
+// 网页窗口可能已被拖拽缩放；每次切到窗口页都重新读取，避免「应用」把窗口改回旧尺寸
+watch(tab, (value) => {
+  if (value === 'window') syncWinSize()
+})
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown, true)
-  const saved = settings.bounds?.web
-  if (saved) {
-    winSize.width = saved.width
-    winSize.height = saved.height
-  }
+  syncWinSize()
 })
 onUnmounted(() => window.removeEventListener('keydown', onKeydown, true))
 
-function open(kind: WindowKind): void {
-  window.api.openWindow(kind)
-}
-
 function close(): void {
   window.api.windowControl('close')
-}
-
-function showAll(): void {
-  window.api.showAll()
-}
-
-function hideAll(): void {
-  window.api.hideAll()
-}
-
-function toggleBoss(): void {
-  window.api.toggleBoss()
 }
 
 function reset(): void {
@@ -156,10 +156,9 @@ function reset(): void {
         <span class="ver">网页设置 · 精简版</span>
       </nav>
 
-      <div class="content">
+      <div class="content" :class="{ 'window-settings': tab === 'window' }">
         <!-- 快捷键 -->
         <template v-if="tab === 'shortcut'">
-          <h2>快捷键</h2>
           <div class="card">
             <p class="section-title">全局快捷键</p>
             <div v-for="item in shortcutFields" :key="item.key" class="row">
@@ -191,14 +190,13 @@ function reset(): void {
 
         <!-- 网页 -->
         <template v-else-if="tab === 'web'">
-          <h2>网页设置</h2>
           <div class="card">
             <p class="section-title">地址与外观</p>
             <div class="row">
               <span class="label">默认打开地址</span>
-              <div class="control">
+              <div class="control address-control">
                 <input type="text" :value="settings.webUrl" placeholder="https://…" @change="onStr('webUrl', $event)" />
-                <button class="btn small" @click="open('web')">打开窗口</button>
+                <button class="btn small" @click="window.api.openWindow('web')">打开窗口</button>
               </div>
             </div>
             <div class="row">
@@ -212,7 +210,7 @@ function reset(): void {
             <div class="row">
               <span class="label">用户代理</span>
               <div class="control">
-                <select :value="settings.userAgent" @change="onStr('userAgent', $event)">
+                <select class="compact-select ua-select" :value="settings.userAgent" @change="onStr('userAgent', $event)">
                   <option value="desktop">桌面版（默认）</option>
                   <option value="mobile">移动版（iPhone）</option>
                 </select>
@@ -254,7 +252,7 @@ function reset(): void {
             <div class="row">
               <span class="label">处理模式</span>
               <div class="control">
-                <select :value="settings.textOnlyMode" @change="onStr('textOnlyMode', $event)">
+                <select class="compact-select" :value="settings.textOnlyMode" @change="onStr('textOnlyMode', $event)">
                   <option value="removeBg">去背景</option>
                   <option value="textOnly">只留文字</option>
                 </select>
@@ -271,16 +269,9 @@ function reset(): void {
             <div class="row">
               <span class="label">文字透明度</span>
               <div class="control">
-                <input type="range" min="0" max="100" step="1" :value="settings.textOnlyOpacity" @input="onNum('textOnlyOpacity', $event, 0, 100)" />
+                <input class="text-opacity-range" type="range" min="0" max="100" step="1" :value="settings.textOnlyOpacity" @input="onNum('textOnlyOpacity', $event, 0, 100)" />
                 <span class="value">{{ settings.textOnlyOpacity }}%</span>
                 <span class="hint">0 完全透明，100 不透明</span>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">文字描边</span>
-              <div class="control">
-                <div class="switch" :class="{ on: settings.textOnlyOutline }" @click="toggle('textOnlyOutline')" />
-                <span class="hint">给文字加对比色描边，颜色按字色自动取反（亮字配黑边、暗字配白边），任何背景都清晰</span>
               </div>
             </div>
           </div>
@@ -289,13 +280,12 @@ function reset(): void {
 
         <!-- 窗口 -->
         <template v-else>
-          <h2>窗口控制</h2>
           <div class="card">
             <p class="section-title">窗口外观</p>
             <div class="row">
               <span class="label">窗口透明度</span>
               <div class="control">
-                <input type="range" min="0.2" max="1" step="0.01" :value="settings.opacity" @input="onNum('opacity', $event, 0.2, 1)" />
+                <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" @input="onNum('opacity', $event, OPACITY_MIN, OPACITY_MAX)" />
                 <span class="value">{{ Math.round(settings.opacity * 100) }}%</span>
                 <span class="hint">整个网页（含文字）一起变淡</span>
               </div>
@@ -315,13 +305,6 @@ function reset(): void {
               </div>
             </div>
             <div class="row">
-              <span class="label">沉浸模式</span>
-              <div class="control">
-                <div class="switch" :class="{ on: settings.immersive }" @click="toggle('immersive')" />
-                <span class="hint">隐藏上方工具条，网页铺满窗口；点侧边小把手展开或收起（鼠标悬停不会自动弹出）</span>
-              </div>
-            </div>
-            <div class="row">
               <span class="label">窗口尺寸 / 裁剪</span>
               <div class="control">
                 <input v-model.number="winSize.width" type="number" min="1" style="width: 84px; flex: 0 0 84px" title="宽" />
@@ -333,23 +316,9 @@ function reset(): void {
             </div>
           </div>
           <div class="card">
-            <p class="section-title">窗口操作</p>
+            <p class="section-title">恢复默认</p>
             <div class="row">
-              <span class="label">打开</span>
-              <div class="control">
-                <button class="btn small primary" @click="open('web')">网页设置窗口</button>
-                <button class="btn small" @click="toggleBoss">隐藏窗口</button>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">批量</span>
-              <div class="control">
-                <button class="btn small" @click="showAll">全部显示</button>
-                <button class="btn small" @click="hideAll">全部隐藏</button>
-              </div>
-            </div>
-            <div class="row">
-              <span class="label">恢复默认</span>
+              <span class="label">设置</span>
               <div class="control">
                 <button class="btn small" @click="reset">恢复全部默认设置</button>
               </div>

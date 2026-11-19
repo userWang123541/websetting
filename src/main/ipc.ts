@@ -31,12 +31,11 @@ export function registerIpc(): void {
       withHookSuspended(() => win.setOpacity(getSettings().textOnly ? 0.99 : clampOpacity(value)))
     }
   })
-  ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close' | 'minimize') => {
+  ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close') => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return
     withHookSuspended(() => {
       if (action === 'hide') win.hide()
-      else if (action === 'minimize') win.minimize()
       else {
         const kind = findKind(win)
         if (kind === 'setting') win.hide()
@@ -47,13 +46,12 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.windowResize, (_event, width: number, height: number) => {
     const win = getWindow('web')
     if (!win) return
+    const w = Number.isFinite(width) ? Math.round(width) : 0
+    const h = Number.isFinite(height) ? Math.round(height) : 0
+    if (w < 1 || h < 1) return
     const bounds = win.getBounds()
     withHookSuspended(() => {
-      win.setBounds({
-        ...bounds,
-        width: Math.max(1, Math.round(width)),
-        height: Math.max(1, Math.round(height))
-      })
+      win.setBounds({ ...bounds, width: w, height: h })
     })
   })
   // 自定义边缘缩放：透明窗口在 Windows 上被剥离 WS_THICKFRAME，系统边缘拖拽
@@ -79,9 +77,12 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (event, dx: number, dy: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return
+    const sx = Number.isFinite(dx) ? Math.round(dx) : 0
+    const sy = Number.isFinite(dy) ? Math.round(dy) : 0
+    if (!sx && !sy) return
     const bounds = win.getBounds()
     withHookSuspended(() => {
-      win.setPosition(bounds.x + Math.round(dx), bounds.y + Math.round(dy))
+      win.setPosition(bounds.x + sx, bounds.y + sy)
     })
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log

@@ -229,15 +229,16 @@ function compileHelper(): boolean {
   try {
     const src = helperSrcPath()
     const exe = helperExePath()
-    fs.writeFileSync(src, HELPER_SOURCE, 'utf8')
+    // 只有源码内容变化才重编译。不能无条件写 src：写一次 mtime 就永远比 exe 新，
+    // 每次启动都会白跑一遍 csc（一秒多）。
     let needCompile = true
     try {
-      needCompile =
-        !fs.existsSync(exe) || fs.statSync(exe).mtimeMs < fs.statSync(src).mtimeMs
+      needCompile = !fs.existsSync(exe) || fs.readFileSync(src, 'utf8') !== HELPER_SOURCE
     } catch {
       needCompile = true
     }
     if (!needCompile) return true
+    fs.writeFileSync(src, HELPER_SOURCE, 'utf8')
 
     const winDir = process.env.SystemRoot || 'C:\\Windows'
     const candidates = [
@@ -317,14 +318,6 @@ function startHelper(): void {
             } catch {
               /* 屏幕信息暂时不可用时忽略 */
             }
-          }
-        } else if (line === 'click') {
-          // 兼容无坐标的旧事件：回退读当前指针位置（主屏上仍准确）
-          try {
-            const point = screen.getCursorScreenPoint()
-            onClick?.(point.x, point.y)
-          } catch {
-            /* 屏幕信息暂时不可用时忽略 */
           }
         } else if (line.startsWith('hb:')) {
           // 助手心跳：hb:<累计回调数>:<tick>。缺失超过 8 秒说明助手卡死/管道

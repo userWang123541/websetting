@@ -1,13 +1,20 @@
 import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DEFAULT_SETTINGS } from '../shared'
+import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
 import type { AppSettings } from '../shared'
 
 type Listener = (next: AppSettings, prev: AppSettings) => void
 
 let cache: AppSettings | null = null
 const listeners: Listener[] = []
+
+/** 配置文件可能被手工改坏：非数字/超范围时回退默认值，避免 NaN 传进
+ *  BrowserWindow 透明度、setZoomFactor 等接口导致启动异常或滚动失效。 */
+function num(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, value))
+}
 
 function filePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
@@ -32,24 +39,51 @@ function sanitize(raw: unknown): AppSettings {
 
   // 旧版有独立的网页透明度，裁剪后统一为 opacity，优先保留用户最后调过的值
   if (typeof source.webOpacity === 'number' && Number.isFinite(source.webOpacity)) {
-    next.opacity = Math.min(1, Math.max(0.15, source.webOpacity))
+    next.opacity = Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, source.webOpacity))
   }
   if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
+  if (typeof next.webUrl !== 'string' || !next.webUrl.trim()) {
+    next.webUrl = DEFAULT_SETTINGS.webUrl
+  }
+  if (next.userAgent !== 'desktop' && next.userAgent !== 'mobile') {
+    next.userAgent = DEFAULT_SETTINGS.userAgent
+  }
+  for (const key of [
+    'autoLaunch',
+    'textOnly',
+    'lineSnap',
+    'autoScroll',
+    'alwaysOnTop',
+    'hideOnBlur'
+  ] as const) {
+    if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
+  }
+  for (const key of ['bossKey', 'focusKey', 'settingKey', 'toolbarKey'] as const) {
+    if (typeof next[key] !== 'string') next[key] = DEFAULT_SETTINGS[key]
+  }
+  next.opacity = num(next.opacity, OPACITY_MIN, OPACITY_MAX, DEFAULT_SETTINGS.opacity)
+  next.webZoom = num(next.webZoom, 0.1, 5, DEFAULT_SETTINGS.webZoom)
+  next.autoScrollSpeed = num(
+    next.autoScrollSpeed,
+    0.2,
+    5,
+    DEFAULT_SETTINGS.autoScrollSpeed
+  )
   if (next.textOnlyMode !== 'removeBg' && next.textOnlyMode !== 'textOnly') {
     next.textOnlyMode = DEFAULT_SETTINGS.textOnlyMode
   }
   if (typeof next.textOnlyColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(next.textOnlyColor)) {
     next.textOnlyColor = DEFAULT_SETTINGS.textOnlyColor
   }
-  if (typeof next.textOnlyOpacity !== 'number' || !Number.isFinite(next.textOnlyOpacity)) {
-    next.textOnlyOpacity = DEFAULT_SETTINGS.textOnlyOpacity
-  }
-  next.textOnlyOpacity = Math.min(100, Math.max(0, next.textOnlyOpacity))
-  if (typeof next.textOnlyOutline !== 'boolean') next.textOnlyOutline = DEFAULT_SETTINGS.textOnlyOutline
+  next.textOnlyOpacity = num(
+    next.textOnlyOpacity,
+    0,
+    100,
+    DEFAULT_SETTINGS.textOnlyOpacity
+  )
   // 一次性升级：工具条默认常驻 → 启动即收起；老板键 Alt+/；回到窗口键 Alt+.
   // Shift+方向键在 Windows 的 RegisterHotKey 下注册成功却不触发，故改用普通按键组合
   const version = Number(source.settingsVersion ?? 0)
-  if (version < 2) next.immersive = true
   if (version < 9) {
     next.bossKey = DEFAULT_SETTINGS.bossKey
     next.focusKey = DEFAULT_SETTINGS.focusKey
@@ -106,6 +140,8 @@ export function getSettings(): AppSettings {
 export function setSettings(patch: Partial<AppSettings>): AppSettings {
   const prev = getSettings()
   const next: AppSettings = { ...prev, ...patch }
+  // 地址栏允许清空重输；空值不要写盘，否则下次启动 webview 没有 src
+  if (typeof next.webUrl === 'string') next.webUrl = next.webUrl.trim() || prev.webUrl
   cache = next
   try {
     fs.mkdirSync(path.dirname(filePath()), { recursive: true })

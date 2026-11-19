@@ -28,8 +28,6 @@ export interface AppSettings {
   textOnlyColor: string
   /** 纯文字模式的文字透明度（0-100） */
   textOnlyOpacity: number
-  /** 纯文字模式的文字描边：颜色按字色亮度自动取反，任何背景都清晰 */
-  textOnlyOutline: boolean
   /** 小条模式整行显示：滚动吸附 + 自动把可视高度调成正好一行 */
   lineSnap: boolean
   /** 自动播放：按行匀速自动滚动网页 */
@@ -40,7 +38,6 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
-  immersive: boolean
   settingsVersion: number
   bounds: Partial<Record<WindowKind, WindowBounds>>
 }
@@ -60,6 +57,11 @@ export function normalizeAccelerator(value: string): string {
 export const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
+/** 窗口透明度的合法范围：数据层 sanitize / clampOpacity 与两处 UI 滑块共用，
+ *  避免各自硬编码 0.15 / 0.2 导致口径不一致。 */
+export const OPACITY_MIN = 0.2
+export const OPACITY_MAX = 1
+
 export const DEFAULT_SETTINGS: AppSettings = {
   autoLaunch: false,
   bossKey: 'Alt+/',
@@ -73,14 +75,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   textOnlyMode: 'removeBg',
   textOnlyColor: '#ffffff',
   textOnlyOpacity: 100,
-  textOnlyOutline: false,
   lineSnap: true,
   autoScroll: false,
   autoScrollSpeed: 1,
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
-  immersive: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
   settingsVersion: 11,
   bounds: {}
