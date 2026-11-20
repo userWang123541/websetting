@@ -4,6 +4,7 @@ import {
   focusWindow,
   setQuitting,
   setTrayMenuOpen,
+  showWebToolbar,
   toggleBoss
 } from './windows'
 import { getAuthState } from './auth'
@@ -21,6 +22,11 @@ function buildMenu(): Menu {
       label: auth.is_login ? '打开网页窗口' : '登录 / 注册',
       click: () => focusWindow(auth.is_login ? 'web' : 'account')
     },
+    // 设置面板入口：登录系统那次改动把它误删了，导致设置只剩快捷键能进。
+    // 这里恢复为常驻二级入口，未登录/已登录都能打开（调透明度、老板键、纯文字等）。
+    { label: '打开网页设置', click: () => focusWindow('setting') },
+    // 网页窗口可在收起状态下只留网页；这里给出鼠标入口，显式展开顶部工具条
+    { label: '显示工具条', click: () => showWebToolbar() },
     // 账号中心固定为二级入口（会员、支付、兑换、订单）
     { label: '账号中心', click: () => focusWindow('account') },
     { label: `登录状态：${status}`, enabled: false },
@@ -59,9 +65,9 @@ function popMenuToRight(iconBounds?: IconBounds): void {
       ? iconBounds
       : tray.getBounds()
   const area = screen.getDisplayNearestPoint({ x: b.x, y: b.y }).workArea
-  // 四项菜单的估算尺寸，仅用于边界钳制，不参与实际绘制
+  // 六项菜单的估算尺寸，仅用于边界钳制，不参与实际绘制
   const menuW = 180
-  const menuH = 140
+  const menuH = 210
   let x = Math.round(b.x + b.width)
   let y = Math.round(b.y)
   // 上界用 max 包一层，防止工作区比菜单还小时上下界倒挂

@@ -2,7 +2,7 @@ import { AUTH_IPC } from './auth'
 
 export type WindowKind = 'setting' | 'web' | 'account'
 export type ViewKind = Exclude<WindowKind, 'setting' | 'account'>
-export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'focus-web'
+export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'show-toolbar' | 'focus-web'
 
 export interface WindowBounds {
   x: number

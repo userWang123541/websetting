@@ -142,6 +142,20 @@ export function sendCommand(command: WindowCommand): void {
   broadcast(IPC.command, command)
 }
 
+/**
+ * 托盘「显示工具条」：先把网页窗口从老板键隐藏态恢复并聚焦，再展开顶部工具条。
+ * 新建窗口时渲染层的 onCommand 监听要等 store 初始化后才注册，命令可能丢失，
+ * 因此补发两次（show-toolbar 是幂等的「只展开、不切换」）。
+ */
+export function showWebToolbar(): void {
+  showAll()
+  focusWindow('web')
+  const show = (): void => sendCommand('show-toolbar')
+  show()
+  setTimeout(show, 250)
+  setTimeout(show, 900)
+}
+
 /** 矩形是否与任意显示器的屏幕范围有重叠（哪怕 1px）。
  *  用户会把窗口停靠在屏幕边缘/压住任务栏（底部悬浮条用法），这种「部分出屏」
  *  是刻意摆放，必须原样保留；只有所有显示器上都完全看不到才需要钳回。 */

@@ -83,7 +83,10 @@ const TEXT_ONLY_STYLE_SCRIPT = `
 const TEXT_ONLY_CANVAS_SCRIPT = `
 (function (p) {
   var G = window.__webpage_setting_text_canvas;
-  if (!G) G = window.__webpage_setting_text_canvas = { timer: 0, overlays: [], params: null, scrollBound: false };
+  if (!G) G = window.__webpage_setting_text_canvas = {
+    timer: 0, overlays: [], params: null, scrollBound: false,
+    scrolling: false, scrollTimer: 0
+  };
   function clearOne(ov) {
     try {
       if (ov.__src && ov.__src.__wsOpacity !== undefined) {
@@ -97,7 +100,16 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
     for (var i = 0; i < G.overlays.length; i++) clearOne(G.overlays[i]);
     G.overlays = [];
   }
+  // 滚动期间只把这批覆盖层挪到位；像素级重着色推迟到滚动停下来之后再做。
+  // 否则按一次方向键要等整张 canvas 的 getImageData + 逐像素循环跑完才响应。
   function onScroll() {
+    G.scrolling = true;
+    if (G.scrollTimer) clearTimeout(G.scrollTimer);
+    G.scrollTimer = setTimeout(function () {
+      G.scrollTimer = 0;
+      G.scrolling = false;
+      if (G.params) run();
+    }, 140);
     for (var i = 0; i < G.overlays.length; i++) {
       var ov = G.overlays[i];
       if (ov.__src) place(ov.__src, ov);
@@ -106,16 +118,20 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
   function stop() {
     if (G.timer) clearInterval(G.timer);
     G.timer = 0;
+    if (G.scrollTimer) clearTimeout(G.scrollTimer);
+    G.scrollTimer = 0;
+    G.scrolling = false;
     if (G.scrollBound) {
       window.removeEventListener('scroll', onScroll, true);
       G.scrollBound = false;
     }
     clear();
   }
+  // 用 transform 定位覆盖层：滚动时只走合成层，不触发页面重排。
+  // 原先每次 scroll 交错读 rect + 写 left/top，按方向键连滚时会反复强制同步布局。
   function place(c, ov) {
     var r = c.getBoundingClientRect();
-    ov.style.left = r.left + 'px';
-    ov.style.top = r.top + 'px';
+    ov.style.transform = 'translate3d(' + r.left + 'px,' + r.top + 'px,0)';
     ov.style.width = r.width + 'px';
     ov.style.height = r.height + 'px';
   }
@@ -177,6 +193,8 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
     return true;
   }
   function run() {
+    // 用户正在滚动时不做像素重活，把主线程让给输入/滚动
+    if (G.scrolling) return;
     var list = candidates();
     G.overlays = G.overlays.filter(function (o) {
       if (o.__src && o.__src.isConnected && list.indexOf(o.__src) >= 0) return true;
@@ -189,6 +207,8 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
       if (!ov) {
         ov = document.createElement('canvas');
         ov.style.position = 'fixed';
+        ov.style.left = '0';
+        ov.style.top = '0';
         ov.style.pointerEvents = 'none';
         ov.style.zIndex = '2147483000';
         ov.style.opacity = '0';
@@ -214,7 +234,11 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
   }
   if (!G.timer) {
     run();
-    G.timer = setInterval(run, 600);
+    // 原来 600ms 一次全画布逐像素重着色，按方向键时经常撞上这一帧，
+    // 表现为"按一下要等一下才动"。降到 1.5s，滚动停止时另有 debounce 重绘兜底。
+    G.timer = setInterval(function () {
+      if (!document.hidden && !G.scrolling) run();
+    }, 1500);
   }
   return 1;
 })(__PARAMS__)
@@ -1265,6 +1289,10 @@ function focusWebContent(): void {
 function onCommand(command: WindowCommand): void {
   if (command === 'toolbar') {
     toggleToolbar()
+  } else if (command === 'show-toolbar') {
+    // 托盘菜单专用：只展开、不切换，重复收到也不会把已展开的工具条收回去
+    toolbarVisible.value = true
+    scheduleLineSnap(450)
   } else if (command === 'boss') {
     toolbarVisible.value = false
     // 老板键隐藏时先停，唤出后再接着播放
