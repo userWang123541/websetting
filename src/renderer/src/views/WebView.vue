@@ -172,11 +172,18 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
     var bg = detectBg(d);
     var darkBg = bg < 128;
     var tr = p.colorRgb[0], tg = p.colorRgb[1], tb = p.colorRgb[2], ta = p.opacity*255;
+    // 抗锯齿灰阶还原：分母取「背景到极端墨色」的动态范围，而不是旧的硬编码 90。
+    // 旧值 90 太小——浅背景(约 240)下，笔画从纯墨(diff≈190)到抗锯齿边缘(diff≈90~150)
+    // 的整段中间调全被钳成 f=1，把本该半透明的笔画边缘涂成实心色，字就变粗发糊。
+    // 改成按背景亮度自适应后，边缘按原灰阶线性映射回 alpha，笔画恢复原本细度；
+    // 留 15% 余量给满墨，避免正文字色整体变淡。
+    var range = (darkBg ? 255 - bg : bg) * 0.85;
+    if (range < 40) range = 40;
     var textCount = 0, total = d.length / 4;
     for (var i = 0; i < d.length; i += 4) {
       var lum = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
       var diff = darkBg ? lum-bg : bg-lum;
-      var f = diff/90;
+      var f = diff/range;
       if (f > 1) f = 1;
       if (f < 0.06) { d[i+3] = 0; continue; }
       textCount++;
