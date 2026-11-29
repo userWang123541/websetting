@@ -1,34 +1,54 @@
 import { app, Menu, nativeImage, screen, Tray } from 'electron'
 import path from 'node:path'
 import {
-  focusWindow,
+  getWindow,
+  hideAll,
+  openPanel,
   setQuitting,
   setTrayMenuOpen,
-  showWebToolbar,
-  toggleBoss
+  showAll,
+  showWebToolbar
 } from './windows'
 import { getAuthState } from './auth'
 
 let tray: Tray | null = null
 let contextMenu: Menu | null = null
 
+function openMainView(): void {
+  hideAll()
+  openPanel(getAuthState().is_login ? '/home' : '/account')
+}
+
+/**
+ * 托盘左键（再次唤起）：只要阅读窗口还在（哪怕被「点击别处」隐藏过），就原样
+ * 恢复上次的阅读页面——窗口只是 hide 过，webview 状态原封不动，不会丢阅读进度。
+ * 阅读窗口不存在（首次打开，或已被面板页销毁）才进面板首页。
+ * 之前每次都 openPanel('/home') 会销毁阅读窗口，表现为「闪一下变成首页」。
+ */
+function reopenApp(): void {
+  const reader = getWindow('web')
+  if (getAuthState().is_login && reader && !reader.isDestroyed()) {
+    showAll()
+    return
+  }
+  openMainView()
+}
+
 function buildMenu(): Menu {
   const auth = getAuthState()
   const status = !auth.is_login ? '未登录' : auth.is_vip ? '会员' : '已登录'
   const menu = Menu.buildFromTemplate([
-    // 主入口跟随登录态：未登录先进品牌登录页，已登录直接回低显眼的网页窗口。
-    // 隐藏/显示切换交给托盘图标左键（老板键），这里保持纯打开语义。
+    // 菜单项是显式入口：就是要进首页/登录页，与托盘左键的「恢复上次阅读」分开
     {
-      label: auth.is_login ? '打开网页窗口' : '登录 / 注册',
-      click: () => focusWindow(auth.is_login ? 'web' : 'account')
+      label: auth.is_login ? '打开首页' : '登录 / 注册',
+      click: openMainView
     },
-    // 设置面板入口：登录系统那次改动把它误删了，导致设置只剩快捷键能进。
-    // 这里恢复为常驻二级入口，未登录/已登录都能打开（调透明度、老板键、纯文字等）。
-    { label: '打开网页设置', click: () => focusWindow('setting') },
+    // 设置与账号共用同一个面板窗口，不再各自新建窗口
+    { label: '打开网页设置', click: () => openPanel('/setting'), enabled: auth.is_login },
     // 网页窗口可在收起状态下只留网页；这里给出鼠标入口，显式展开顶部工具条
-    { label: '显示工具条', click: () => showWebToolbar() },
+    { label: '显示工具条', click: () => showWebToolbar(), enabled: auth.is_login },
     // 账号中心固定为二级入口（会员、支付、兑换、订单）
-    { label: '账号中心', click: () => focusWindow('account') },
+    { label: '账号中心', click: () => openPanel('/account') },
     { label: `登录状态：${status}`, enabled: false },
     {
       label: '退出',
@@ -83,6 +103,6 @@ export function createTray(): Tray {
   // 不再用 setContextMenu 交给系统定位；手动在右键时弹到右侧
   contextMenu = buildMenu()
   tray.on('right-click', (_event, bounds) => popMenuToRight(bounds))
-  tray.on('click', () => toggleBoss())
+  tray.on('click', reopenApp)
   return tray
 }

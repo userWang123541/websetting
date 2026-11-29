@@ -10,6 +10,7 @@ import {
   handleOutsideClick,
   handleSessionEvents,
   hideAll,
+  openPanel,
   restoreFocus,
   sendCommand,
   setCursorPosition,
@@ -25,13 +26,20 @@ import { getAuthState, initAuth, onAuthStateChanged, registerAuthIpc, stopServer
 import { normalizeAccelerator, VIEW_WINDOWS } from '../shared'
 
 /**
- * 启动时按登录态决定落地页（产品显眼度分级）：
- * - 未登录 → 登录/注册首页，强品牌识别，让用户第一眼知道这是什么软件；
- * - 已登录 → 网页浏览主页，低显眼，符合办公室摸鱼场景。
- * 账号中心只作为托盘二级入口，不再抢占首屏。
+ * 启动时按登录态决定落地页：
+ * - 未登录 → 登录/注册页；
+ * - 已登录 → 微信读书连接首页（与点底部「首页」一致），由用户决定是否进入阅读网页。
  */
 function openDefaultView(): void {
-  createWindow(getAuthState().is_login ? 'web' : 'account')
+  if (!getAuthState().is_login) {
+    createWindow('account')
+    return
+  }
+  // 再次唤起（二次启动实例/Dock 激活）：阅读窗口还在就恢复上次的阅读页面，
+  // 与托盘左键一致；没有阅读窗口才进面板首页。
+  const reader = getWindow('web')
+  if (reader && !reader.isDestroyed()) showAll()
+  else openPanel('/home')
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -54,18 +62,24 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     registerIpc()
     registerAuthIpc()
-    void initAuth()
     applyAutoLaunch(getSettings().autoLaunch)
     registerAll()
     installMouseHook(handleOutsideClick)
     handleSessionEvents()
-    onAuthStateChanged(() => refreshTrayMenu())
+    onAuthStateChanged(() => {
+      refreshTrayMenu()
+      // 退出/登录失效时，主进程已销毁浏览窗口；这里确保登录窗口立刻可见
+      if (!getAuthState().is_login && process.env.WEBPAGE_SETTING_SELFTEST !== '1') {
+        openPanel('/account')
+      }
+    })
     createTray()
 
     // initAuth() 先同步 loadState()，再异步拉起本地服务；所以这里可以立刻按
     // 登录态开窗，不必等服务端校验，避免冷启动时窗口迟迟不出现。
+    const authReady = initAuth()
     const wasLogin = getAuthState().is_login
-    void initAuth().then(() => {
+    void authReady.then(() => {
       // 保存的 token 校验失败会被清空：补一次窗口纠正，从网页页退回登录首页。
       // 自检模式会主动创建全部窗口，不要在那里干扰检查。
       if (
@@ -76,7 +90,7 @@ if (!app.requestSingleInstanceLock()) {
         getWindow('web')?.isVisible()
       ) {
         getWindow('web')?.hide()
-        createWindow('account')
+        openPanel('/account')
       }
     })
     openDefaultView()

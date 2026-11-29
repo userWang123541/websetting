@@ -2,7 +2,9 @@ import { AUTH_IPC } from './auth'
 
 export type WindowKind = 'setting' | 'web' | 'account'
 export type ViewKind = Exclude<WindowKind, 'setting' | 'account'>
-export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'show-toolbar' | 'focus-web'
+export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'show-toolbar' | 'focus-web' | 'show-home'
+/** 首页/设置/我的共用的同一个面板窗口里的路由 */
+export type PanelPath = '/home' | '/setting' | '/account'
 
 export interface WindowBounds {
   x: number
@@ -40,6 +42,14 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
+  /** 软件级关闭按钮行为：hide=隐藏到托盘（软件仍在后台，托盘可唤回），quit=退出整个应用（所有窗口随之关闭） */
+  closeAction: 'hide' | 'quit'
+  /** 纯文字模式的阅读背景：开启后文字后面铺一层渐变，而不是透出桌面 */
+  bgEnabled: boolean
+  /** 背景渐变起始色（#rrggbb） */
+  bgFrom: string
+  /** 背景渐变结束色（#rrggbb） */
+  bgTo: string
   /** 本地用户服务端口；改地址后需重启应用 */
   authPort: number
   /** 是否随应用自动启动本地用户服务 */
@@ -88,10 +98,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
+  closeAction: 'hide',
+  bgEnabled: false,
+  bgFrom: '#f3e2ee',
+  bgTo: '#dcf0e6',
   authPort: 18921,
   authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
-  settingsVersion: 12,
+  settingsVersion: 13,
   bounds: {}
 }
 
@@ -101,6 +115,8 @@ export const IPC = {
   settingsChanged: 'webpage-setting:settings-changed',
   command: 'webpage-setting:command',
   windowOpen: 'webpage-setting:window-open',
+  panelNavigate: 'webpage-setting:panel-navigate',
+  panelRoute: 'webpage-setting:panel-route',
   windowControl: 'webpage-setting:window-control',
   windowResize: 'webpage-setting:window-resize',
   windowResizeBy: 'webpage-setting:window-resize-by',
@@ -110,6 +126,7 @@ export const IPC = {
   showAll: 'webpage-setting:show-all',
   toggleBoss: 'webpage-setting:toggle-boss',
   setOpacity: 'webpage-setting:set-opacity',
+  fetchTitle: 'webpage-setting:fetch-title',
   ...AUTH_IPC
 } as const
 

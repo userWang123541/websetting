@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import WindowChrome from '../components/WindowChrome.vue'
 import { settings, updateSettings } from '../store'
@@ -370,7 +370,11 @@ interface AutoScrollStatus {
 }
 
 const webview = ref<WebviewElement | null>(null)
-const addressInput = ref<HTMLInputElement | null>(null)
+/** 主题渐变：只染工具条（标题栏+设置行），网页内容不受影响。
+ *  通过 CSS 变量下发给 .toolbar-stack，面板窗口（App.vue）用同一变量整体换肤。 */
+const themeGradient = computed(
+  () => (settings.bgEnabled ? `linear-gradient(135deg, ${settings.bgFrom}, ${settings.bgTo})` : '')
+)
 const address = ref(settings.webUrl)
 /** webview 的固定初始 src：之后的导航全部走显式 loadURL，避免改设置时
  *  src 绑定和 loadURL 同时触发两次加载。 */
@@ -379,7 +383,6 @@ const loading = ref(false)
 const loadError = ref('')
 const toolbarVisible = ref(true)
 const compact = ref(false)
-
 const userAgent = computed(() => (settings.userAgent === 'mobile' ? MOBILE_UA : ''))
 // 窄窗口时工具条启动即收起
 const autoHide = computed(() => compact.value)
@@ -501,14 +504,6 @@ function navigateTo(rawUrl: string): void {
   } catch {
     /* src 属性变化也会触发导航 */
   }
-}
-
-function navigate(): void {
-  navigateTo(address.value)
-}
-
-function goHome(): void {
-  navigateTo(settings.webUrl)
 }
 
 function goBack(): void {
@@ -1223,10 +1218,44 @@ function onTextOnlyOpacityInput(event: Event): void {
   updateSettings({ textOnlyOpacity: value })
 }
 
+const HISTORY_KEY = 'webpage-setting-history'
+
+/** 阅读窗口每打开一个网页就记一条历史，供首页「历史记录」展示（与首页同源共享 localStorage）。 */
+function recordHistory(url: string): void {
+  if (!/^https?:\/\//i.test(url)) return
+  let items: Array<{ url: string; name: string; time: number }> = []
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    if (Array.isArray(parsed)) {
+      items = parsed.filter(
+        (item): item is { url: string; name: string; time: number } =>
+          !!item && typeof item.url === 'string' && typeof item.name === 'string' && typeof item.time === 'number'
+      )
+    }
+  } catch {
+    items = []
+  }
+  items = items.filter((item) => item.url !== url)
+  let name = url
+  try {
+    name = new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    name = url.slice(0, 40)
+  }
+  items.unshift({ url, name, time: Date.now() })
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 50)))
+}
+
 function onNavigated(): void {
   const url = webview.value?.getURL?.()
   if (!url) return
   address.value = url
+  // 记住最后阅读的网址：回到面板再点「继续当前网页」时从这里恢复
+  if (/^https?:\/\//.test(url)) {
+    void updateSettings({ webUrl: url })
+    recordHistory(url)
+  }
 }
 
 function onStartLoading(): void {
@@ -1318,20 +1347,10 @@ function onCommand(command: WindowCommand): void {
   }
 }
 
-async function focusAddress(): Promise<void> {
-  if (!toolbarVisible.value) toolbarVisible.value = true
-  await nextTick()
-  addressInput.value?.focus()
-  addressInput.value?.select()
-}
-
-/** 工具条按钮 title 里承诺的快捷键（网页内容获得焦点时由网页自己处理）。 */
+/** 地址栏移除后只保留刷新/前进后退快捷键（网页内容获得焦点时由网页自己处理）。 */
 function onKeydown(event: KeyboardEvent): void {
   const key = event.key.toLowerCase()
-  if (event.ctrlKey && key === 'l') {
-    event.preventDefault()
-    void focusAddress()
-  } else if (event.ctrlKey && key === 'r') {
+  if (event.ctrlKey && key === 'r') {
     event.preventDefault()
     reload()
   } else if (event.altKey && event.key === 'ArrowLeft') {
@@ -1502,10 +1521,8 @@ onUnmounted(() => {
   <div
     class="win"
     :style="{
-      background: settings.textOnly ? 'transparent' : 'rgba(255, 255, 255, 0.97)',
-      border: settings.textOnly ? 'none' : undefined,
-      boxShadow: settings.textOnly ? 'none' : undefined,
-      position: 'relative'
+      background: settings.textOnly ? 'transparent' : 'var(--paper)',
+      '--theme-gradient': themeGradient
     }"
   >
     <!-- 收起状态：顶部透明拖动带负责移动窗口。箭头只负责点击展开（按住拖动也可移动） -->
@@ -1527,8 +1544,8 @@ onUnmounted(() => {
 
     <!-- 工具条占据自身空间，网页在下方完整显示（对齐参考实现的 bounds 让位思路） -->
     <Transition name="toolbar">
-      <div v-if="toolbarVisible" class="toolbar-stack">
-        <WindowChrome name="网页模式">
+      <div v-if="toolbarVisible" class="toolbar-stack" :class="{ 'theme-bg': settings.bgEnabled }">
+        <WindowChrome>
           <!-- 箭头作为标题栏的子元素（no-drag），点击不会被拖动区域吞掉 -->
           <template #leading>
             <button class="toolbar-handle no-drag" title="点击收起工具条" @click="toggleToolbar">
@@ -1540,95 +1557,46 @@ onUnmounted(() => {
         </WindowChrome>
 
         <div class="toolbar-scroll">
-        <div
-          class="no-drag toolbar-row"
-          style="display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--surface-2)"
-        >
-          <button class="btn small" title="后退（Alt+←）" @click="goBack">后退</button>
-          <button class="btn small" title="前进（Alt+→）" @click="goForward">前进</button>
-          <button class="btn small" title="主页" @click="goHome">主页</button>
-          <input
-            ref="addressInput"
-            v-model="address"
-            type="text"
-            placeholder="请输入 URL，Ctrl+L 聚焦"
-            style="height: 26px; min-width: 160px"
-            @keydown.enter="navigate"
-          />
-          <button class="btn small primary" @click="navigate">打开</button>
-        </div>
-
-        <div
-          class="no-drag toolbar-row"
-          style="display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 11px; color: var(--muted)"
-        >
-          <span style="white-space: nowrap">纯文字</span>
-          <div
-            class="switch"
-            :class="{ on: settings.textOnly }"
-            title="开启后隐藏背景只显示文字"
-            @click="toggleTextOnly"
-          />
-          <select
-            style="width: 80px; flex: 0 0 80px; height: 24px"
-            title="纯文字模式的处理方式"
-            :value="settings.textOnlyMode"
-            @change="onTextOnlyModeChange"
-          >
-            <option value="removeBg">去背景</option>
-            <option value="textOnly">只留文字</option>
-          </select>
-          <input
-            type="color"
-            :value="settings.textOnlyColor"
-            title="字色"
-            style="width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer"
-            @input="onTextOnlyColorInput"
-          />
-          <span style="white-space: nowrap">字透</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            :value="settings.textOnlyOpacity"
-            style="width: 56px; flex: 0 0 56px"
-            title="文字透明度"
-            @input="onTextOnlyOpacityInput"
-          />
-          <span style="min-width: 28px; font-variant-numeric: tabular-nums">{{ settings.textOnlyOpacity }}%</span>
-          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
-          <span style="white-space: nowrap">窗透</span>
-          <input
-            type="range"
-            :min="OPACITY_MIN"
-            :max="OPACITY_MAX"
-            step="0.01"
-            :value="settings.opacity"
-            style="width: 60px; flex: 0 0 60px"
-            title="拖动调节窗口透明度"
-            @input="onOpacityInput"
-          />
-          <span style="min-width: 32px; font-variant-numeric: tabular-nums">{{ Math.round(settings.opacity * 100) }}%</span>
-          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
-          <span style="white-space: nowrap">缩放</span>
-          <input
-            type="range"
-            min="0.1"
-            max="5"
-            step="0.05"
-            :value="settings.webZoom"
-            style="width: 60px; flex: 0 0 60px"
-            @input="onZoomInput"
-          />
-          <span style="min-width: 32px; font-variant-numeric: tabular-nums">{{ Math.round(settings.webZoom * 100) }}%</span>
-          <span style="width: 1px; height: 16px; background: var(--line); margin: 0 1px; flex: 0 0 1px" />
-          <span style="white-space: nowrap">UA</span>
-          <select style="width: 92px; flex: 0 0 92px; height: 24px" :value="settings.userAgent" @change="onUaChange">
-            <option value="desktop">桌面版</option>
-            <option value="mobile">移动版</option>
-          </select>
-        </div>
+          <!-- 地址/前进后退栏已移除：只保留设置行，网址在设置窗口里配置 -->
+          <div class="toolbar-row no-drag">
+            <div class="toolbar-group">
+              <span class="toolbar-label">纯文字</span>
+              <button class="switch" :class="{ on: settings.textOnly }" type="button" role="switch" :aria-checked="settings.textOnly" title="开启后隐藏背景只显示文字" @click="toggleTextOnly" />
+              <template v-if="settings.textOnly">
+                <select title="纯文字模式的处理方式" :value="settings.textOnlyMode" @change="onTextOnlyModeChange">
+                  <option value="removeBg">去背景</option>
+                  <option value="textOnly">只留文字</option>
+                </select>
+                <input type="color" :value="settings.textOnlyColor" title="字色" aria-label="字色" @input="onTextOnlyColorInput" />
+              </template>
+              <span class="toolbar-divider" />
+            </div>
+            <div v-if="settings.textOnly" class="toolbar-group">
+              <span class="toolbar-label">字透</span>
+              <input type="range" min="0" max="100" step="1" :value="settings.textOnlyOpacity" title="文字透明度" aria-label="文字透明度" @input="onTextOnlyOpacityInput" />
+              <span class="toolbar-number">{{ settings.textOnlyOpacity }}%</span>
+              <span class="toolbar-divider" />
+            </div>
+            <div class="toolbar-group">
+              <span class="toolbar-label">窗透</span>
+              <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" title="窗口透明度" aria-label="窗口透明度" @input="onOpacityInput" />
+              <span class="toolbar-number">{{ Math.round(settings.opacity * 100) }}%</span>
+              <span class="toolbar-divider" />
+            </div>
+            <div class="toolbar-group">
+              <span class="toolbar-label">缩放</span>
+              <input type="range" min="0.1" max="5" step="0.05" :value="settings.webZoom" title="网页缩放" aria-label="网页缩放" @input="onZoomInput" />
+              <span class="toolbar-number">{{ Math.round(settings.webZoom * 100) }}%</span>
+              <span class="toolbar-divider" />
+            </div>
+            <div class="toolbar-group">
+              <span class="toolbar-label">UA</span>
+              <select :value="settings.userAgent" aria-label="用户代理" @change="onUaChange">
+                <option value="desktop">桌面版</option>
+                <option value="mobile">移动版</option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -1636,15 +1604,12 @@ onUnmounted(() => {
     <div class="win-body">
       <webview
         ref="webview"
+        
+        class="reading-webview"
         :src="initialSrc"
         :useragent="userAgent"
         allowpopups
-        :style="{
-          flex: 1,
-          width: '100%',
-          minHeight: 0,
-          background: settings.textOnly ? 'transparent' : '#fff'
-        }"
+        :style="{ background: settings.textOnly ? 'transparent' : 'var(--white)' }"
         @dom-ready="onDomReady"
         @did-navigate="onNavigated"
         @did-navigate-in-page="onNavigated"
@@ -1652,21 +1617,10 @@ onUnmounted(() => {
         @did-start-loading="onStartLoading"
         @did-stop-loading="onStopLoading"
       />
-      <div
-        v-if="loading && toolbarVisible"
-        style="position: absolute; top: 4px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted)"
-      >
-        加载中…
-      </div>
-      <div
-        v-if="loadError"
-        class="no-drag"
-        style="position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #fdf1f0; border-bottom: 1px solid #f0d5d2; color: var(--danger); font-size: 11px; z-index: 12"
-      >
-        <span>页面加载失败：{{ loadError }}</span>
-        <span style="opacity: 0.8">网址需写完整域名，例如 weread.qq.com</span>
-        <span style="flex: 1" />
-        <button class="btn small" style="height: 22px" @click="dismissError">关闭</button>
+      <div v-if="loading && toolbarVisible" class="loading-pill">加载中…</div>
+      <div v-if="loadError" class="error-banner no-drag">
+        <span class="error-copy">页面加载失败：{{ loadError }}</span>
+        <button class="btn small" type="button" @click="dismissError">关闭</button>
       </div>
     </div>
 
@@ -1674,62 +1628,3 @@ onUnmounted(() => {
     <ResizeEdges />
   </div>
 </template>
-
-<style scoped>
-/* 工具条浅色化：纯白底 + 淡蓝描边按钮，只覆盖外观，不改任何绑定与尺寸逻辑 */
-.toolbar-stack :deep(.btn) {
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: #fff;
-  color: var(--navy-deep);
-  font-size: 11px;
-  font-weight: 600;
-}
-.toolbar-stack :deep(.btn:hover) {
-  background: var(--navy-soft);
-  color: var(--navy-deep);
-  border-color: var(--navy);
-}
-.toolbar-stack :deep(.btn.primary) {
-  background: #fff;
-  color: var(--navy-deep);
-  border-color: var(--navy);
-}
-.toolbar-stack :deep(.btn.primary:hover) {
-  background: var(--navy-soft);
-}
-.toolbar-stack :deep(input[type='text']),
-.toolbar-stack :deep(select) {
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 11px;
-}
-.toolbar-stack :deep(input[type='text'])::placeholder {
-  color: #b0b0b8;
-}
-.toolbar-stack :deep(input[type='text']:focus),
-.toolbar-stack :deep(select:focus) {
-  border-color: var(--navy);
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(124, 180, 228, 0.12);
-}
-.toolbar-stack :deep(select option) {
-  color: var(--text);
-  background: #fff;
-}
-.toolbar-stack :deep(.switch) {
-  background: #dbe5f0;
-}
-.toolbar-stack :deep(.switch.on) {
-  background: var(--navy);
-}
-.toolbar-stack :deep(input[type='range']) {
-  background: var(--line);
-}
-.toolbar-stack :deep(input[type='range']::-webkit-slider-thumb) {
-  background: var(--navy);
-}
-</style>

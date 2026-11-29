@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
 import type { WebpageSettingApi } from '../shared/api'
-import type { AppSettings, WindowCommand, WindowKind } from '../shared'
+import type { AppSettings, PanelPath, WindowCommand, WindowKind } from '../shared'
 import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -18,18 +18,21 @@ const api: WebpageSettingApi = {
   onCommand: (cb) => on<WindowCommand>(IPC.command, cb),
 
   openWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowOpen, kind),
+  panelNavigate: (path: PanelPath) => ipcRenderer.invoke(IPC.panelNavigate, path),
+  onPanelRoute: (cb) => on<PanelPath>(IPC.panelRoute, cb),
   hideAll: () => ipcRenderer.invoke(IPC.hideAll),
   showAll: () => ipcRenderer.invoke(IPC.showAll),
   toggleBoss: () => ipcRenderer.invoke(IPC.toggleBoss),
 
   windowControl: (action) => ipcRenderer.invoke(IPC.windowControl, action),
-  resizeWindow: (width: number, height: number) =>
-    ipcRenderer.invoke(IPC.windowResize, width, height),
+  resizeWindow: (width: number, height: number, target?: 'web' | 'panel') =>
+    ipcRenderer.invoke(IPC.windowResize, width, height, target),
   resizeWindowBy: (edge: string, dx: number, dy: number) =>
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
+  fetchSiteTitle: (url: string) => ipcRenderer.invoke(IPC.fetchTitle, url),
 
   authGetState: () => ipcRenderer.invoke(IPC.stateGet),
   authApi: <T>(call: AuthApiCall) => ipcRenderer.invoke(IPC.api, call) as Promise<AuthResponse<T>>,

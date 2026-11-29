@@ -4,7 +4,7 @@ import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
 import { IPC, DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
-import type { AppSettings, WindowBounds, WindowCommand, WindowKind } from '../shared'
+import type { AppSettings, PanelPath, WindowBounds, WindowCommand, WindowKind } from '../shared'
 
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
 const PRELOAD_JS = path.join(__dirname, '../preload/index.js')
@@ -27,6 +27,30 @@ let bossHidden = false
 let quitting = false
 let immuneUntil = 0
 let trayMenuOpen = false
+
+/**
+ * 登录门禁：窗口层统一拦截。未登录时所有主界面窗口（网页/设置）都会被
+ * 重定向到登录窗口，避免托盘、快捷键、IPC 等入口绕过渲染层路由。
+ * 门禁由 auth 模块注册，避免 windows <-> auth 循环依赖。
+ */
+let accessGate: ((kind: WindowKind) => boolean) | null = null
+
+export function setWindowGate(gate: (kind: WindowKind) => boolean): void {
+  accessGate = gate
+}
+
+function canOpenWindow(kind: WindowKind): boolean {
+  // 登录窗口本身永远允许：用户必须能进来登录/注册
+  return kind === 'account' || !accessGate || accessGate(kind)
+}
+
+/** 登录态失效/退出时销毁浏览窗口，防止遗留的 webview 内容被重新显示。 */
+export function closeRestrictedWindows(): void {
+  for (const kind of ['web', 'setting'] as const) {
+    const win = windows.get(kind)
+    if (win && !win.isDestroyed()) win.destroy()
+  }
+}
 
 /** Windows 上 win.show()/moveTop() 会用 HWND_TOP 重新插入 z-order，顺手清掉 WS_EX_TOPMOST。
  *  每次显示/拉回前台后重新断言一次，窗口才真的「始终在最前」。 */
@@ -69,8 +93,28 @@ export function setTrayMenuOpen(open: boolean): void {
 }
 
 /**
- * 全局鼠标点击回调：坐标落在所有自有窗口之外就隐藏。
- * 与窗口是否聚焦无关 —— 老板键显示窗口后即使没拿到焦点，下一次点击照样能隐藏。
+ * 点击是否落在任务栏等 Shell 区域（显示器内、工作区外）。
+ * 任务栏上的点击——包括本软件自己的任务栏按钮、开始按钮、时钟——交给 Windows
+ * 正常处理激活，不算「点击别处」：否则全局钩子先 hideAll，系统随后又激活/最小化
+ * 窗口，两边竞速就表现为窗口「闪一下」。
+ */
+function isOnShellArea(x: number, y: number): boolean {
+  try {
+    const display = screen.getDisplayNearestPoint({ x, y })
+    const b = display.bounds
+    if (x < b.x || x > b.x + b.width || y < b.y || y > b.y + b.height) return false
+    const wa = display.workArea
+    return x < wa.x || x > wa.x + wa.width || y < wa.y || y > wa.y + wa.height
+  } catch {
+    /* 屏幕信息暂时不可用时按普通点击处理 */
+    return false
+  }
+}
+
+/**
+ * 全局鼠标点击回调：坐标落在自有窗口之外就隐藏**网页窗口**（用户设定：
+ * 面板/设置这类软件窗口不随点击外部消失）。与窗口是否聚焦无关 —— 老板键
+ * 显示窗口后即使没拿到焦点，下一次点击照样能隐藏。
  */
 export function handleOutsideClick(x: number, y: number): void {
   const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
@@ -85,6 +129,9 @@ export function handleOutsideClick(x: number, y: number): void {
   if (!anyVisible) return
   if (Date.now() < immuneUntil) return
 
+  // 任务栏上的点击不算「点击别处」，交给系统正常处理（见 isOnShellArea 注释）
+  if (isOnShellArea(x, y)) return
+
   // 任何一个可见的自有窗口内都不算「点击别处」；切到设置窗口、点工具条都不隐藏
   for (const win of allWindows()) {
     if (!win.isVisible()) continue
@@ -95,8 +142,17 @@ export function handleOutsideClick(x: number, y: number): void {
     }
   }
   if (trace) console.log('[click] 执行隐藏')
-  logTrace(`[click-hide] 点击(${Math.round(x)},${Math.round(y)}) 在窗口外 -> hideAll`)
-  hideAll()
+  logTrace(`[click-hide] 点击(${Math.round(x)},${Math.round(y)}) 在窗口外 -> 隐藏网页窗口`)
+  // 只有网页（阅读）窗口随「点击别处」消失；面板/设置窗口不跟着隐藏。
+  withHookSuspended(() => {
+    for (const kind of VIEW_WINDOWS) {
+      const win = getWindow(kind)
+      if (win?.isVisible()) win.hide()
+    }
+    bossHidden = true
+    // 广播 boss：阅读窗口收工具条、停自动滚动；面板页不监听该命令，无副作用
+    sendCommand('boss')
+  })
 }
 
 function onWebBlur(win: BrowserWindow): void {
@@ -356,6 +412,8 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
 }
 
 export function createWindow(kind: WindowKind): BrowserWindow {
+  if (!canOpenWindow(kind)) return createWindow('account')
+
   const existing = getWindow(kind)
   if (existing) {
     if (!existing.isVisible()) existing.show()
@@ -380,6 +438,10 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     resizable: true,
     movable: true,
     skipTaskbar: !isPanel,
+    // 面板窗口禁用最小化：透明窗口的系统最小化动画本身就是闪烁源，且这个工具
+    // 的收起方式是「点关闭/点窗口外 → 隐藏到托盘」，最小化没有使用场景。
+    // 禁掉后点击任务栏按钮只会激活窗口，不会再触发最小化动画竞速。
+    minimizable: false,
     alwaysOnTop: !isPanel && settings.alwaysOnTop,
     // 纯文字模式开启时窗口本身不压淡。注意透明窗口的透明度设成 1 会丢失
     // 分层窗口属性导致透明失效整窗变黑，因此用 0.99 保持透明机制。
@@ -485,6 +547,30 @@ export function openWindow(kind: WindowKind): void {
 }
 
 /**
+ * 首页 / 设置 / 我的共用同一个面板窗口，绝不新建第二个非阅读窗口。
+ * 切回面板时销毁阅读窗口；下次打开阅读窗口会按保存的最新网址重新加载。
+ */
+export function openPanel(path: PanelPath): void {
+  const reader = getWindow('web')
+  if (reader && !reader.isDestroyed()) {
+    reader.hide()
+    // 延迟销毁：调用方可能就是阅读窗口的渲染进程，立刻 destroy 会掐断 IPC 回包
+    setTimeout(() => {
+      if (!reader.isDestroyed()) reader.destroy()
+    }, 120)
+  }
+  const win = createWindow('account')
+  if (!win.isVisible()) win.show()
+  win.focus()
+  const sendRoute = (): void => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.panelRoute, path)
+  }
+  sendRoute()
+  setTimeout(sendRoute, 250)
+  setTimeout(sendRoute, 800)
+}
+
+/**
  * 开关一个窗口：可见时隐藏，不可见时创建/显示。
  * 设置窗口可能「可见但被置顶的网页窗口盖住」—— 这种状态按快捷键应当把它
  * 提到最前，而不是 hide()（否则用户看到的是「按了没反应」）。
@@ -503,6 +589,9 @@ export function toggleWindow(kind: WindowKind): void {
 
 export function focusWindow(kind: WindowKind): void {
   withHookSuspended(() => {
+    // 托盘点击本身位于所有窗口之外，短免疫期避免刚打开的页面被同一次点击立即隐藏。
+    immuneUntil = Date.now() + 350
+    bossHidden = false
     const win = createWindow(kind)
     if (!win.isVisible()) win.show()
     // 锁屏/唤醒/显示器热插拔后旧坐标可能已经不在任何屏幕上，先钳回可见区
@@ -557,6 +646,8 @@ export function showAll(): void {
     // 短免疫期只用于吸收「显示瞬间」的抖动；点击窗口外隐藏由坐标判断，不依赖焦点
     immuneUntil = Date.now() + 350
     for (const kind of VIEW_WINDOWS) {
+      // 未登录时不创建/显示浏览窗口（否则登录窗口会被错误的 bounds 挪位）
+      if (!canOpenWindow(kind)) continue
       // 窗口被关闭过（渲染层 windowControl('close') 等）时老板键也要能重新打开
       const win = getWindow(kind) ?? createWindow(kind)
       const wasVisible = win.isVisible()
@@ -714,8 +805,9 @@ export function restoreFocus(movePointer = true): void {
 export function toggleBoss(): void {
   // 以窗口实际可见性为准，避免 bossHidden 与真实状态不同步时「按一下没反应」
   const web = getWindow('web')
-  const visible = web ? web.isVisible() : false
+  const visible = web ? web.isVisible() : !!getWindow('account')?.isVisible()
   if (visible && !bossHidden) hideAll()
+  else if (!canOpenWindow('web')) focusWindow('account')
   else showAll()
 }
 

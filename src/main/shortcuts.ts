@@ -1,6 +1,6 @@
 import { globalShortcut } from 'electron'
 import { getSettings, subscribe } from './settings'
-import { restoreFocus, sendCommand, toggleBoss, toggleWindow } from './windows'
+import { openPanel, restoreFocus, sendCommand, toggleBoss } from './windows'
 import { normalizeAccelerator } from '../shared'
 import type { AppSettings } from '../shared'
 
@@ -38,7 +38,7 @@ export function registerAll(): void {
 
   reg(settings.bossKey, () => toggleBoss())
   reg(settings.focusKey, () => restoreFocus())
-  reg(settings.settingKey, () => toggleWindow('setting'))
+  reg(settings.settingKey, () => openPanel('/setting'))
   reg(settings.toolbarKey, () => sendCommand('toolbar'))
 }
 

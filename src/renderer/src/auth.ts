@@ -1,9 +1,16 @@
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { EMPTY_AUTH_STATE } from '../../shared/auth'
 import type { AuthApiCall, AuthResponse, AuthState } from '../../shared/auth'
 
 export const auth = reactive<AuthState>({ ...EMPTY_AUTH_STATE })
 export const authStatus = reactive({ message: '', busy: false })
+
+/** 路由守卫等待主进程返回真实登录态，避免页面刚启动时的短暂“未登录”误判 */
+export const authBooted = ref(false)
+let resolveAuthReady: () => void = () => {}
+export const authReady = new Promise<void>((resolve) => {
+  resolveAuthReady = resolve
+})
 
 let messageTimer: number | null = null
 
@@ -20,8 +27,14 @@ function apply(next: AuthState): void {
 }
 
 export async function initAuthStore(): Promise<void> {
-  apply(await window.api.authGetState())
-  window.api.onAuthStateChange((next) => apply(next))
+  try {
+    apply(await window.api.authGetState())
+    window.api.onAuthStateChange((next) => apply(next))
+  } finally {
+    // 即使读取失败也放行路由，否则守卫会永久挂起
+    authBooted.value = true
+    resolveAuthReady()
+  }
 }
 
 /** 统一 API 调用：返回业务 code，渲染层自行提示。 */

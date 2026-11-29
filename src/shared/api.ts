@@ -1,4 +1,4 @@
-import type { AppSettings, WindowCommand, WindowKind } from './index'
+import type { AppSettings, PanelPath, WindowCommand, WindowKind } from './index'
 import type { AuthApiCall, AuthResponse, AuthState } from './auth'
 
 export interface AuthServerInfo {
@@ -15,18 +15,24 @@ export interface WebpageSettingApi {
   onCommand(cb: (command: WindowCommand) => void): () => void
 
   openWindow(kind: WindowKind): Promise<void>
+  /** 在同一个面板窗口内切换首页/设置/我的，不新开窗口 */
+  panelNavigate(path: PanelPath): Promise<void>
+  onPanelRoute(cb: (path: PanelPath) => void): () => void
   hideAll(): Promise<void>
   showAll(): Promise<void>
   toggleBoss(): Promise<void>
 
   windowControl(action: 'hide' | 'close'): Promise<void>
-  resizeWindow(width: number, height: number): Promise<void>
+  /** target=web（默认）调整阅读窗口；target=panel 调整当前面板（软件）窗口 */
+  resizeWindow(width: number, height: number, target?: 'web' | 'panel'): Promise<void>
   /** 按边缘方向增量缩放当前窗口（edge 含 n/s/e/w 组合，如 'ne'）。 */
   resizeWindowBy(edge: string, dx: number, dy: number): Promise<void>
   moveWindowBy(dx: number, dy: number): Promise<void>
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   setOpacity(value: number): Promise<void>
+  /** 抓取网页标题（跟随重定向，失败时返回空串），用于"我的站点"自动搜索站点名。 */
+  fetchSiteTitle(url: string): Promise<string>
 
   // 账号 / 会员 / 支付
   authGetState(): Promise<AuthState>

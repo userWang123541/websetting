@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, subscribe } from './settings'
-import { createWindow, getWindow } from './windows'
+import { closeRestrictedWindows, createWindow, getWindow, openPanel, setWindowGate } from './windows'
 import { AUTH_IPC } from '../shared/auth'
 import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 import { EMPTY_AUTH_STATE } from '../shared/auth'
@@ -16,6 +16,10 @@ let serverProcess: ChildProcess | null = null
 let serverStarting = false
 let serverStartAt = 0
 const stateListeners: Array<() => void> = []
+
+/** 窗口层门禁：未登录时网页/设置窗口一律替换为登录窗口。
+ *  自检模式（内部诊断工具）不受此限制，否则无法验证浏览窗口自身的功能。 */
+setWindowGate(() => state.is_login || process.env.WEBPAGE_SETTING_SELFTEST === '1')
 
 /** 供托盘等模块订阅登录态变化（避免与 tray.ts 循环引用） */
 export function onAuthStateChanged(cb: () => void): void {
@@ -65,17 +69,20 @@ export function getAuthState(): AuthState {
 }
 
 /**
- * 登录 / 注册成功后的落地动作：
- * 收起高显眼的账号（登录）窗口，直接打开低显眼的网页浏览窗口。
- * 账号中心不再作为登录后的主界面，只保留托盘二级入口。
+ * 登录 / 注册成功后的落地动作：同一个面板窗口切到首页。
+ * 首页里再由用户选择进入阅读窗口，不额外新建面板窗口。
  */
 export function enterWeb(): void {
-  const account = getWindow('account')
-  if (account?.isVisible()) account.hide()
-  createWindow('web')
+  if (!state.is_login) {
+    createWindow('account')
+    return
+  }
+  openPanel('/home')
 }
 
 function broadcastState(): void {
+  // 退出登录 / 服务端判定 token 失效：立即销毁主界面窗口，改成只能看到登录页
+  if (!state.is_login && process.env.WEBPAGE_SETTING_SELFTEST !== '1') closeRestrictedWindows()
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(AUTH_IPC.stateChanged, getAuthState())
   }
@@ -215,9 +222,10 @@ export async function apiCall<T = unknown>(call: AuthApiCall): Promise<AuthRespo
       const d = data.data as Record<string, unknown>
       if ('is_vip' in d || 'token' in d) applyUserData(d)
     }
-    if (data.code === 1001 && (call.path === '/api/user/check_token' || call.path === '/api/user/token')) {
-      clearState()
-    }
+    // 任何需要登录的接口返回 1001（登录已失效）都要退回登录态；
+    // 登录/注册/验证码本身失败时不能误清掉已有的有效会话。
+    const publicPaths = ['/api/user/login', '/api/user/register', '/api/user/code']
+    if (data.code === 1001 && !publicPaths.includes(call.path)) clearState()
     return data
   } catch (error) {
     return { code: -1, msg: `无法连接本地服务: ${String(error)}`, data: {} as T }
@@ -253,8 +261,14 @@ export function registerAuthIpc(): void {
     stopServer()
     return startServer()
   })
-  ipcMain.handle(AUTH_IPC.openAccount, () => createWindow('account'))
-  ipcMain.handle(AUTH_IPC.openWeb, () => enterWeb())
+  ipcMain.handle(AUTH_IPC.openAccount, () => openPanel('/account'))
+  ipcMain.handle(AUTH_IPC.openWeb, () => {
+    if (!state.is_login) {
+      createWindow('account')
+      return
+    }
+    enterWeb()
+  })
   ipcMain.handle(AUTH_IPC.logout, async () => {
     if (state.token) {
       try {

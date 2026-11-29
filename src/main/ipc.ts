@@ -1,23 +1,33 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { getSettings, setSettings } from './settings'
 import { logTrace, withHookSuspended } from './mousehook'
 import {
   clampOpacity,
-  findKind,
   getWindow,
   hideAll,
+  openPanel,
   openWindow,
   showAll,
   toggleBoss
 } from './windows'
 import { IPC } from '../shared'
-import type { AppSettings, WindowKind } from '../shared'
+import type { AppSettings, PanelPath, WindowKind } from '../shared'
 
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => setSettings(patch))
 
-  ipcMain.handle(IPC.windowOpen, (_event, kind: WindowKind) => openWindow(kind))
+  ipcMain.handle(IPC.windowOpen, (_event, kind: WindowKind) => {
+    // 首页/设置/我的都塞进同一个面板窗口；只有阅读窗口是独立的
+    if (kind === 'setting') return openPanel('/setting')
+    if (kind === 'account') return openPanel('/account')
+    if (kind === 'web') {
+      const panel = getWindow('account')
+      if (panel && panel.isVisible()) panel.hide()
+    }
+    return openWindow(kind)
+  })
+  ipcMain.handle(IPC.panelNavigate, (_event, path: PanelPath) => openPanel(path))
   ipcMain.handle(IPC.hideAll, () => hideAll())
   ipcMain.handle(IPC.showAll, () => showAll())
   ipcMain.handle(IPC.toggleBoss, () => toggleBoss())
@@ -34,16 +44,21 @@ export function registerIpc(): void {
     if (!win || win.isDestroyed()) return
     withHookSuspended(() => {
       if (action === 'hide') win.hide()
-      else {
-        const kind = findKind(win)
-        if (kind === 'setting') win.hide()
-        else win.close()
+      else if (getSettings().closeAction === 'quit') {
+        // 关闭按钮行为=退出应用：整个软件退出，所有窗口（含阅读窗口）随之关闭
+        app.quit()
+      } else {
+        // 默认隐藏到托盘：软件退到后台保留登录态与阅读进度，托盘可唤回。
+        // 对所有窗口统一生效——这是软件级行为，不是某个窗口自己的行为。
+        win.hide()
       }
     })
   })
-  ipcMain.handle(IPC.windowResize, (_event, width: number, height: number) => {
-    const win = getWindow('web')
-    if (!win) return
+  ipcMain.handle(IPC.windowResize, (event, width: number, height: number, target?: 'web' | 'panel') => {
+    // target=panel：调整当前设置页所在的面板窗口（软件窗口尺寸）；
+    // 默认 web：调整阅读窗口（网页窗口尺寸）
+    const win = target === 'panel' ? BrowserWindow.fromWebContents(event.sender) : getWindow('web')
+    if (!win || win.isDestroyed()) return
     const w = Number.isFinite(width) ? Math.round(width) : 0
     const h = Number.isFinite(height) ? Math.round(height) : 0
     if (w < 1 || h < 1) return
@@ -85,4 +100,46 @@ export function registerIpc(): void {
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log
   ipcMain.on(IPC.debugLog, (_event, message: unknown) => logTrace(String(message)))
+
+  // 抓取网页标题："我的站点"添加弹窗里输入网址后自动带出站点名。
+  ipcMain.handle(IPC.fetchTitle, async (_event, rawUrl: string) => {
+    const url = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+    if (!/^https?:\/\//i.test(url)) return ''
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 8000)
+      try {
+        const response = await fetch(url, {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36' }
+        })
+        const html = await response.text()
+        const escaped = html.slice(0, 200 * 1024)
+        const og = escaped.match(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)["']/i)
+        const ogContent = og?.[1]?.trim()
+        if (ogContent) return decodeEntities(ogContent)
+        const title = escaped.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim()
+        return title ? decodeEntities(title) : ''
+      } finally {
+        clearTimeout(timer)
+      }
+    } catch {
+      return ''
+    }
+  })
+}
+
+/** 反转 &amp; &lt; &gt; &quot; &#39; 等常见 HTML 实体（数值实体也一并处理）。 */
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
 }

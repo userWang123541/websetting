@@ -55,9 +55,14 @@ function sanitize(raw: unknown): AppSettings {
     'autoScroll',
     'alwaysOnTop',
     'hideOnBlur',
-    'authAutoStart'
+    'authAutoStart',
+    'bgEnabled'
   ] as const) {
     if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
+  }
+  // 阅读窗口关闭按钮行为：只接受 hide / quit，其余回退默认
+  if (next.closeAction !== 'hide' && next.closeAction !== 'quit') {
+    next.closeAction = DEFAULT_SETTINGS.closeAction
   }
   for (const key of ['bossKey', 'focusKey', 'settingKey', 'toolbarKey'] as const) {
     if (typeof next[key] !== 'string') next[key] = DEFAULT_SETTINGS[key]
@@ -83,6 +88,11 @@ function sanitize(raw: unknown): AppSettings {
     DEFAULT_SETTINGS.textOnlyOpacity
   )
   next.authPort = num(next.authPort, 1024, 65535, DEFAULT_SETTINGS.authPort)
+  for (const key of ['bgFrom', 'bgTo'] as const) {
+    if (typeof next[key] !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(next[key])) {
+      next[key] = DEFAULT_SETTINGS[key]
+    }
+  }
   // 一次性升级：工具条默认常驻 → 启动即收起；老板键 Alt+/；回到窗口键 Alt+.
   // Shift+方向键在 Windows 的 RegisterHotKey 下注册成功却不触发，故改用普通按键组合
   const version = Number(source.settingsVersion ?? 0)
@@ -99,7 +109,7 @@ function sanitize(raw: unknown): AppSettings {
   }
   // 点击窗口外自动隐藏：老配置没有该字段时沿用默认值
   if (typeof source.hideOnBlur !== 'boolean') next.hideOnBlur = true
-  next.settingsVersion = 12
+  next.settingsVersion = 13
   return next
 }
 
