@@ -4,6 +4,7 @@ import path from 'node:path'
 import { registerIpc } from './ipc'
 import {
   applyAutoLaunch,
+  broadcastToAll,
   createWindow,
   getCursorPosition,
   getWindow,
@@ -22,8 +23,9 @@ import { createTray, refreshTrayMenu } from './tray'
 import { registerAll } from './shortcuts'
 import { installMouseHook, isMouseHookActive, uninstallMouseHook } from './mousehook'
 import { getSettings, setSettings } from './settings'
+import { watchWeread } from './weread'
 import { getAuthState, initAuth, onAuthStateChanged, registerAuthIpc, stopServer } from './auth'
-import { normalizeAccelerator, VIEW_WINDOWS } from '../shared'
+import { IPC, normalizeAccelerator, VIEW_WINDOWS } from '../shared'
 
 /**
  * 启动时按登录态决定落地页：
@@ -62,6 +64,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     registerIpc()
     registerAuthIpc()
+    // 微信读书登录态：Cookie 一变就推给所有窗口（首页模块实时切换 未登录/已登录）
+    watchWeread((loggedIn) => broadcastToAll(IPC.wereadState, { loggedIn }))
     applyAutoLaunch(getSettings().autoLaunch)
     registerAll()
     installMouseHook(handleOutsideClick)

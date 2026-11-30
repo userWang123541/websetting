@@ -2193,33 +2193,6 @@ input[type="color"] {
   font-size: 15px;
 }
 
-.home-my-sites {
-  margin-top: 12px;
-  padding: 16px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--white);
-  box-shadow: 0 14px 34px -24px rgba(51, 69, 79, 0.5);
-}
-
-.home-my-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.home-my-head h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: var(--text-section);
-  font-weight: 600;
-}
-
-.home-my-sites .home-site-grid {
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-}
-
 .home-empty {
   padding: 16px;
   border-radius: 12px;
@@ -2227,86 +2200,6 @@ input[type="color"] {
   color: var(--ink-3);
   font-size: var(--text-label);
   text-align: center;
-}
-
-.home-site-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.home-site-actions button {
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--accent-deep);
-  font-size: var(--text-label);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.2s var(--ease);
-}
-
-.home-site-actions button:hover {
-  background: var(--accent-soft);
-}
-
-.home-continue {
-  display: block;
-  margin: 18px auto 0;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-3);
-  font-size: var(--text-label);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.2s var(--ease), background 0.2s var(--ease);
-}
-
-.home-continue:hover {
-  color: var(--ink);
-  background: rgba(255, 255, 255, 0.75);
-}
-
-/* 搜索框下的功能行：历史记录 / 收藏夹（幽灵按钮，靠右对齐参考稿） */
-.home-links {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  margin-top: 12px;
-}
-
-.home-links button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--text-label);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.2s var(--ease), color 0.2s var(--ease);
-}
-
-.home-links button:hover {
-  background: rgba(255, 255, 255, 0.75);
-  color: var(--ink);
-}
-
-.home-links svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* 历史记录弹层 */
@@ -2348,6 +2241,708 @@ input[type="color"] {
     min-height: 36px;
     font-size: var(--text-meta);
   }
+}
+
+/* ---- 方案C 首页：紧凑分区 + 微信读书入口行 ----
+   设计稿：docs/design/首页微信读书-方案C-极简工具.html
+   左右内边距统一 16px，间距全部为 8 的倍数 */
+:root {
+  --ok: #2F7D4F; /* 已登录文字 */
+  --ok-soft: #E6F4EA; /* 已登录胶囊底 */
+}
+
+.home-v2 {
+  padding: 12px 16px 16px;
+}
+
+.home-v2 > * + * {
+  margin-top: 16px;
+}
+
+.home-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.home-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 16px;
+}
+
+.home-sec-title {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+.home-sec-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.home-sec-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s var(--ease);
+}
+
+.home-sec-act:hover {
+  background: var(--accent-soft);
+}
+
+.home-sec-act svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 搜索框：44px，描边代替阴影 */
+.home-v2 .home-search {
+  min-height: 44px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: none;
+}
+
+.home-v2 .home-search:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px rgba(60, 130, 166, 0.14);
+}
+
+.home-v2 .home-search svg {
+  width: 18px;
+  height: 18px;
+  flex-basis: 18px;
+}
+
+.home-v2 .home-search input {
+  height: 42px;
+  font-size: 13px;
+}
+
+.home-v2 .home-search button {
+  width: 32px;
+  height: 32px;
+  flex-basis: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.home-v2 .home-search button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 微信读书入口行：68px，整行可点 */
+.wx-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 0 10px 0 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--paper-2);
+  outline: none;
+  transition: background 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.wx-entry:hover {
+  background: var(--accent-soft);
+}
+
+.wx-entry.is-editing {
+  background: var(--paper);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(44, 110, 143, 0.12);
+}
+
+.wx-entry-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.wx-entry-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wx-entry-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.wx-entry-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.wx-entry-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-entry-edit {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  opacity: 0.75;
+  cursor: pointer;
+  transition: opacity 0.2s var(--ease), background 0.2s var(--ease);
+}
+
+.wx-entry:hover .wx-entry-edit,
+.wx-entry-edit:focus-visible {
+  opacity: 1;
+}
+
+.wx-entry-edit:hover {
+  background: rgba(51, 69, 79, 0.08);
+}
+
+.wx-entry-edit svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wx-entry-input {
+  width: 128px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.wx-entry-side {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px 0 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wx-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.wx-pill.off {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-3);
+}
+
+.wx-pill.off::before {
+  background: #B7C4CB;
+}
+
+.wx-pill.on {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.wx-pill.on::before {
+  background: #3C9A62;
+}
+
+.wx-action {
+  height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent-deep);
+  color: var(--white);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.wx-action:hover {
+  background: #255F7C;
+}
+
+.wx-logout {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--sans);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.2s var(--ease);
+}
+
+.wx-logout:hover {
+  color: var(--danger);
+}
+
+/* 我的站点：三列网格，40px 高 */
+.home-v2 .home-site-grid {
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.home-v2 .home-site-chip {
+  height: 40px;
+  min-height: 0;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.home-v2 .home-site-chip.mine {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.home-v2 .home-site-chip:hover {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.home-v2 .home-site-del {
+  margin-left: 4px;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+/* 最近：可编辑、可删除的历史列表 */
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 最多显示约 4 行，超出部分在本区内滚动，不撑长整个首页 */
+  max-height: 216px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.recent-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.recent-list::-webkit-scrollbar-thumb {
+  border-radius: 99px;
+  background: rgba(60, 130, 166, 0.3);
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 5px 8px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.recent-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--paper-2);
+  color: var(--accent-deep);
+}
+
+.recent-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.recent-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.recent-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.recent-sub {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.recent-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s var(--ease);
+}
+
+.recent-go:hover {
+  background: var(--accent-soft);
+}
+
+.recent-go svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 最近：编辑态的行内改名输入框与操作按钮 */
+.recent-rename {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  outline: none;
+}
+
+.recent-rename:focus {
+  border-color: var(--accent);
+}
+
+.recent-act {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background 0.2s var(--ease), color 0.2s var(--ease);
+}
+
+.recent-act:hover {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.recent-act.danger:hover {
+  background: #FDF3F1;
+  color: var(--danger);
+}
+
+.recent-act svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 微信读书登录弹窗：320px 卡片；隐藏 webview 铺在卡片底下，被白色内容层盖住 */
+.wx-dialog {
+  padding: 0 16px;
+}
+
+.wx-dialog-box {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 18px 44px -18px rgba(51, 69, 79, 0.35);
+  transform: translateY(10px) scale(0.98);
+  transition: transform 0.25s var(--ease);
+}
+
+.wx-dialog.show .wx-dialog-box {
+  transform: none;
+}
+
+/* 铺满卡片（含内边距区）：内容层必须整块盖住它，否则四边会露出网页底色 */
+.wx-login-webview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  background: var(--paper);
+}
+
+.wx-dialog-content {
+  position: relative;
+  z-index: 2;
+  padding: 16px 18px;
+  border-radius: 15px;
+  background: var(--paper);
+}
+
+.wx-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wx-dialog-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wx-dialog-title span {
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.wx-dialog-close {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background 0.2s var(--ease), color 0.2s var(--ease);
+}
+
+.wx-dialog-close:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.wx-dialog-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+/* 二维码：固定 200×200，内部 176×176 由登录页截图填充 */
+.wx-qr {
+  width: 200px;
+  height: 200px;
+  flex: 0 0 200px;
+  margin: 14px auto 0;
+  padding: 12px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.wx-qr img {
+  display: block;
+  width: 176px;
+  height: 176px;
+  object-fit: contain;
+}
+
+.wx-qr.is-loading {
+  border-style: dashed;
+}
+
+.wx-qr-spin {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: wx-qr-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes wx-qr-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.wx-qr-tip {
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  text-align: center;
+}
+
+.wx-qr-sub {
+  margin-top: 2px;
+  min-height: 16px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wx-dialog-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.wx-dialog-btn {
+  flex: 1;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+
+.wx-dialog-btn:hover {
+  border-color: var(--ink-3);
+}
+
+.wx-dialog-btn.accent {
+  border-color: var(--accent-line);
+  color: var(--accent-deep);
+}
+
+.wx-dialog-btn.accent:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* ── 添加站点弹窗：名称 + 网址 + 自动搜索 ── */

@@ -1,4 +1,4 @@
-import type { AppSettings, PanelPath, WindowCommand, WindowKind } from './index'
+import type { AppSettings, PanelPath, WereadState, WindowCommand, WindowKind } from './index'
 import type { AuthApiCall, AuthResponse, AuthState } from './auth'
 
 export interface AuthServerInfo {
@@ -33,6 +33,11 @@ export interface WebpageSettingApi {
   setOpacity(value: number): Promise<void>
   /** 抓取网页标题（跟随重定向，失败时返回空串），用于"我的站点"自动搜索站点名。 */
   fetchSiteTitle(url: string): Promise<string>
+
+  // 微信读书登录态：按默认会话 Cookie 判定；变化时主进程主动推送
+  wereadGetState(): Promise<WereadState>
+  onWereadState(cb: (state: WereadState) => void): () => void
+  wereadLogout(): Promise<void>
 
   // 账号 / 会员 / 支付
   authGetState(): Promise<AuthState>

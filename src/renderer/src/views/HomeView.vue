@@ -1,29 +1,41 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { settings, updateSettings } from '../store'
 
-/** 首页：网址/搜索与我的站点。此页与设置/我的共用同一个面板窗口。 */
+/** 首页：网址/搜索 + 微信读书入口 + 我的站点 + 最近阅读。此页与设置/我的共用同一个面板窗口。
+ *  版式依据 docs/design/首页微信读书-方案C-极简工具.html。 */
 interface MySite {
   name: string
   url: string
 }
 const MY_SITES_KEY = 'webpage-setting-my-sites'
 const HISTORY_KEY = 'webpage-setting-history'
+/** 旧版把微信读书当预置站点存过；升级为独立模块后清掉该标记 */
+const LEGACY_DEFAULT_REMOVED_KEY = 'webpage-setting-default-site-removed'
 
 interface HistoryEntry {
   url: string
   name: string
   time: number
+  /** 用户手动改过的名称：重新访问同一网址时保留，不被自动抓取的域名覆盖 */
+  customName?: boolean
 }
 
 const homeInput = ref('')
 const editingSites = ref(false)
-const historyOpen = ref(false)
-const historyEntries = ref<HistoryEntry[]>([])
+/** 「最近」列表：直接读写历史记录，不再单独维护一个历史记录弹层 */
+const recentEntries = ref<HistoryEntry[]>([])
+const editingRecent = ref(false)
+const recentEditingUrl = ref<string | null>(null)
+const recentDraftName = ref('')
 
-/** 默认预置站点：微信读书。用户在编辑模式删掉后记录标记，不再恢复。 */
-const DEFAULT_SITE: MySite = { name: '微信读书', url: 'https://weread.qq.com' }
-const DEFAULT_REMOVED_KEY = 'webpage-setting-default-site-removed'
+function isWereadUrl(url: string): boolean {
+  try {
+    return /(^|\.)weread\.qq\.com$/.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
 
 function readMySites(): MySite[] {
   const raw = localStorage.getItem(MY_SITES_KEY)
@@ -41,10 +53,24 @@ function readMySites(): MySite[] {
       sites = []
     }
   }
-  if (localStorage.getItem(DEFAULT_REMOVED_KEY) === '1') return sites
-  return sites.some((site) => site.url === DEFAULT_SITE.url) ? sites : [DEFAULT_SITE, ...sites]
+  // 微信读书已成为首页独立模块：从「我的站点」里移除，避免两处入口重复
+  return sites.filter((site) => !isWereadUrl(site.url))
 }
-const mySites = ref<MySite[]>(readMySites())
+/** 读出站点列表；若老数据里残留微信读书，顺手把清理后的结果写回。 */
+function loadMySites(): MySite[] {
+  const sites = readMySites()
+  let before: unknown[] = []
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(MY_SITES_KEY) ?? '[]')
+    if (Array.isArray(parsed)) before = parsed
+  } catch {
+    before = []
+  }
+  if (before.length !== sites.length) localStorage.setItem(MY_SITES_KEY, JSON.stringify(sites))
+  localStorage.removeItem(LEGACY_DEFAULT_REMOVED_KEY)
+  return sites
+}
+const mySites = ref<MySite[]>(loadMySites())
 
 function persistMySites(): void {
   localStorage.setItem(MY_SITES_KEY, JSON.stringify(mySites.value))
@@ -73,13 +99,8 @@ async function openHomeInput(): Promise<void> {
 }
 
 function removeMySite(index: number): void {
-  const removed = mySites.value[index]
   mySites.value.splice(index, 1)
   persistMySites()
-  // 删掉的是默认站点：记标记，之后不再自动补回
-  if (removed && removed.url === DEFAULT_SITE.url) {
-    localStorage.setItem(DEFAULT_REMOVED_KEY, '1')
-  }
 }
 
 /* ── 添加站点弹窗：输入名称与网址，网址填好后自动搜索站点标题回填名称 ── */
@@ -179,14 +200,35 @@ function readHistory(): HistoryEntry[] {
   }
 }
 
-function openHistory(): void {
-  historyEntries.value = readHistory()
-  historyOpen.value = true
+function persistHistory(entries: HistoryEntry[]): void {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(entries))
 }
 
-function clearHistory(): void {
-  localStorage.removeItem(HISTORY_KEY)
-  historyEntries.value = []
+function refreshRecent(): void {
+  recentEntries.value = readHistory()
+}
+
+function removeRecent(url: string): void {
+  persistHistory(recentEntries.value.filter((item) => item.url !== url))
+  refreshRecent()
+}
+
+function startRecentRename(item: HistoryEntry): void {
+  recentEditingUrl.value = item.url
+  recentDraftName.value = item.name
+}
+
+function commitRecentRename(): void {
+  const url = recentEditingUrl.value
+  recentEditingUrl.value = null
+  if (!url) return
+  const name = recentDraftName.value.trim()
+  if (!name) return
+  const next = recentEntries.value.map((item) =>
+    item.url === url ? { ...item, name, customName: true } : item
+  )
+  persistHistory(next)
+  refreshRecent()
 }
 
 function formatHistoryTime(time: number): string {
@@ -202,6 +244,239 @@ function formatHistoryTime(time: number): string {
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
 }
 
+/* ── 微信读书独立模块：名称可改，登录态由主进程按 Cookie 判定 ── */
+const WEREAD_URL = 'https://weread.qq.com'
+const WEREAD_NAME_KEY = 'webpage-setting-weread-name'
+const WEREAD_DEFAULT_NAME = '微信读书'
+
+const wereadName = ref(localStorage.getItem(WEREAD_NAME_KEY) || WEREAD_DEFAULT_NAME)
+const editingName = ref(false)
+const nameDraft = ref('')
+const nameInput = ref<HTMLInputElement | null>(null)
+
+function startRename(): void {
+  nameDraft.value = wereadName.value
+  editingName.value = true
+  void nextTick(() => {
+    nameInput.value?.focus()
+    nameInput.value?.select()
+  })
+}
+
+function commitRename(): void {
+  if (!editingName.value) return
+  const next = nameDraft.value.trim() || WEREAD_DEFAULT_NAME
+  wereadName.value = next
+  localStorage.setItem(WEREAD_NAME_KEY, next)
+  editingName.value = false
+}
+
+const wereadLoggedIn = ref(false)
+let offWereadState: (() => void) | null = null
+
+async function refreshWereadState(): Promise<void> {
+  try {
+    wereadLoggedIn.value = (await window.api.wereadGetState()).loggedIn
+  } catch {
+    /* 主进程暂不可用时保持原状态 */
+  }
+}
+
+async function logoutWeread(): Promise<void> {
+  await window.api.wereadLogout()
+  await refreshWereadState()
+}
+
+/** 整行/名称：无论是否登录都直接进入阅读窗口；登录、退出走右侧独立按钮。 */
+function onEntryClick(): void {
+  if (editingName.value) return
+  void openReader(WEREAD_URL)
+}
+
+/* ── 登录弹窗：隐藏 webview 加载微信读书网页，点出登录框后直接取二维码图片显示 ── */
+interface LoginWebviewElement extends HTMLElement {
+  executeJavaScript(code: string): Promise<unknown>
+  reload(): void
+}
+
+interface ProbeInfo {
+  stage: 'click' | 'nologin' | 'modal' | 'qr'
+  /** 微信读书登录框里二维码 <img> 的 dataURL（原图，无需截图） */
+  src?: string
+  overlay?: string
+  text?: string
+}
+
+/**
+ * 在微信读书首页里：没有登录框就点右上「登录」；有就把二维码图片和状态文字带回来。
+ * 注意：不要用 webview.capturePage(rect) 去截二维码——rect 是 CSS 像素，
+ * 截图受 devicePixelRatio / 滚动 / 布局缩放影响会截偏（实测截到页面左上角 logo），
+ * 而页面里的 <img> 本身就是一张完整的二维码原图，直接取 img.src 即可。
+ */
+const PROBE_SCRIPT = `
+(function () {
+  var modal = document.querySelector('.wr_login_modal_wrapper');
+  if (!modal) {
+    var links = document.querySelectorAll('a');
+    var hit = null;
+    for (var i = 0; i < links.length; i++) {
+      if ((links[i].textContent || '').trim() === '登录') { hit = links[i]; break; }
+    }
+    if (hit) hit.click();
+    return JSON.stringify({ stage: hit ? 'click' : 'nologin' });
+  }
+  var box = document.querySelector('.wr_login_modal_qr_wrapper')
+    || document.querySelector('.wr_login_modal_qr_img')
+    || document.querySelector('.login_qrcode_container');
+  if (!box) return JSON.stringify({ stage: 'modal' });
+  var img = box.querySelector('img');
+  var src = img ? (img.src || '') : '';
+  if (!src || src.indexOf('data:image') !== 0) return JSON.stringify({ stage: 'modal' });
+  var overlay = document.querySelector('.wr_login_modal_qr_overlay_text');
+  return JSON.stringify({
+    stage: 'qr',
+    src: src,
+    overlay: overlay ? (overlay.textContent || '').trim() : '',
+    text: (modal.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160)
+  });
+})()
+`
+
+const loginOpen = ref(false)
+const loginStatus = ref<'loading' | 'ready' | 'expired' | 'failed'>('loading')
+const qrImage = ref('')
+const pageHint = ref('')
+const loginWebview = ref<LoginWebviewElement | null>(null)
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let failTimer: ReturnType<typeof setTimeout> | null = null
+let noLoginCount = 0
+
+const qrTip = computed(() => {
+  switch (loginStatus.value) {
+    case 'ready':
+      return '打开微信扫一扫'
+    case 'expired':
+      return '二维码已失效'
+    case 'failed':
+      return '未能获取二维码'
+    default:
+      return '正在获取二维码…'
+  }
+})
+
+const qrSub = computed(() => {
+  switch (loginStatus.value) {
+    case 'ready':
+      return pageHint.value || '扫码并在手机上确认后自动登录'
+    case 'expired':
+      return '点击下方「刷新二维码」重新获取'
+    case 'failed':
+      return '请检查网络后刷新重试'
+    default:
+      return '正在连接微信读书'
+  }
+})
+
+function stopPolling(): void {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = null
+  if (failTimer) clearTimeout(failTimer)
+  failTimer = null
+}
+
+function onLoginDomReady(): void {
+  loginStatus.value = 'loading'
+  qrImage.value = ''
+  pageHint.value = ''
+  noLoginCount = 0
+  stopPolling()
+  pollTimer = setInterval(() => void probeLogin(), 1000)
+  // 页面长时间拿不到二维码（网络差/结构变更）就报失败，给用户刷新入口
+  failTimer = setTimeout(() => {
+    if (loginOpen.value && !qrImage.value) loginStatus.value = 'failed'
+  }, 15000)
+  void probeLogin()
+}
+
+async function probeLogin(): Promise<void> {
+  const webview = loginWebview.value
+  if (!webview || !loginOpen.value) return
+  let info: ProbeInfo
+  try {
+    info = JSON.parse(String(await webview.executeJavaScript(PROBE_SCRIPT))) as ProbeInfo
+  } catch {
+    return
+  }
+  if (info.stage === 'nologin') {
+    // 页面上已经没有「登录」入口：多半已经登录成功，交给主进程的 Cookie 判定收尾
+    noLoginCount += 1
+    if (noLoginCount >= 3) await refreshWereadState()
+    return
+  }
+  if (info.stage !== 'qr' || !info.src) return
+  noLoginCount = 0
+  qrImage.value = info.src
+  const overlay = info.overlay || ''
+  loginStatus.value = /失效|过期|刷新/.test(overlay) ? 'expired' : 'ready'
+  const text = (info.text || '').replace('扫码登录微信读书', '').replace(overlay, '').trim()
+  pageHint.value = text.length > 40 ? '' : text
+}
+
+function openLogin(): void {
+  if (loginOpen.value) return
+  loginOpen.value = true
+  loginStatus.value = 'loading'
+}
+
+function closeLogin(): void {
+  loginOpen.value = false
+  stopPolling()
+  qrImage.value = ''
+  pageHint.value = ''
+}
+
+function refreshQr(): void {
+  const webview = loginWebview.value
+  if (!webview) return
+  loginStatus.value = 'loading'
+  qrImage.value = ''
+  pageHint.value = ''
+  webview.reload()
+}
+
+function onVisibilityChange(): void {
+  // 面板收起后不再后台轮询微信读书；下次点「去登录」重新拉二维码
+  if (document.hidden && loginOpen.value) closeLogin()
+  // 阅读窗口写入的历史在另一渲染进程里，回到面板时重新读一次
+  if (!document.hidden) refreshRecent()
+}
+
+/** 跨窗口 localStorage 变更：阅读窗口新记一条历史时即时同步到「最近」 */
+function onStorage(event: StorageEvent): void {
+  if (event.key === HISTORY_KEY || event.key === null) refreshRecent()
+}
+
+onMounted(() => {
+  refreshRecent()
+  window.addEventListener('storage', onStorage)
+  void refreshWereadState()
+  // 渲染层热更新后主进程可能还是旧版（没有这两个接口）：等 dev 重启再接上，不在这里报错
+  if (typeof window.api.wereadGetState === 'function') {
+    offWereadState = window.api.onWereadState((state) => {
+      wereadLoggedIn.value = state.loggedIn
+      if (state.loggedIn && loginOpen.value) closeLogin()
+    })
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onUnmounted(() => {
+  stopPolling()
+  offWereadState?.()
+  window.removeEventListener('storage', onStorage)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
 function close(): void {
   void window.api.windowControl('close')
 }
@@ -215,83 +490,150 @@ function close(): void {
       <button class="icon-btn close no-drag" type="button" title="收起窗口" aria-label="收起窗口" @click="close">×</button>
     </header>
 
-    <main class="web-home home-v2">
-      <div class="home-search no-drag">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m15.5 15.5 4.5 4.5" />
-      </svg>
-      <input
-        v-model="homeInput"
-        type="text"
-        placeholder="输入网址或搜索内容…"
-        aria-label="输入网址或搜索内容"
-        @keydown.enter="openHomeInput"
-      />
-      <button type="button" title="打开" aria-label="打开" @click="openHomeInput">→</button>
-    </div>
-
-    <div class="home-links no-drag">
-      <button type="button" @click="openHistory">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
-        历史记录
-      </button>
-    </div>
-
-    <section class="home-my-sites no-drag">
-      <div class="home-my-head">
-        <h3>我的站点</h3>
-        <span class="home-site-actions no-drag">
-          <button type="button" @click="editingSites = !editingSites">{{ editingSites ? '完成' : '编辑' }}</button>
-          <button type="button" title="添加站点" @click="openAddDialog">＋</button>
-        </span>
-      </div>
-      <div v-if="!mySites.length" class="home-empty">还没有站点，点右上角 ＋ 添加</div>
-      <div v-else class="home-site-grid">
-        <button
-          v-for="(site, index) in mySites"
-          :key="`${site.url}-${index}`"
-          class="home-site-chip mine"
-          type="button"
-          @click="editingSites ? removeMySite(index) : openReader(site.url)"
-        >
-          {{ site.name }}
-          <span v-if="editingSites" class="home-site-del">×</span>
+    <main class="web-home home-v2 no-drag">
+      <div class="home-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m15.5 15.5 4.5 4.5" />
+        </svg>
+        <input
+          v-model="homeInput"
+          type="text"
+          placeholder="输入网址或搜索内容…"
+          aria-label="输入网址或搜索内容"
+          @keydown.enter="openHomeInput"
+        />
+        <button type="button" title="打开" aria-label="打开" @click="openHomeInput">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 7l5 5-5 5" /></svg>
         </button>
       </div>
-    </section>
 
-    <button class="home-continue no-drag" type="button" @click="openReader()">继续阅读当前网页</button>
-    </main>
-
-    <!-- no-drag 必须只在弹层打开时挂：app-region 按布局树收集，常驻的全屏
-         no-drag 蒙层会把整个窗口（含顶部拖动栏）挖成洞，导致窗口拖不动 -->
-    <div
-      class="sheet-mask"
-      :class="{ show: historyOpen, 'no-drag': historyOpen }"
-      @click="historyOpen = false"
-    />
-    <section class="sheet" :class="{ show: historyOpen, 'no-drag': historyOpen }" :aria-hidden="!historyOpen">
-      <div class="sheet-head">
-        <span class="sheet-title">历史记录</span>
-        <button v-if="historyEntries.length" class="sheet-clear" type="button" @click="clearHistory">清空</button>
-        <button class="sheet-close" type="button" aria-label="关闭弹层" @click="historyOpen = false">×</button>
-      </div>
-      <div v-if="!historyEntries.length" class="empty">还没有历史记录，去阅读页逛一逛吧</div>
-      <button
-        v-for="item in historyEntries"
-        :key="item.url"
-        class="order-item history-item"
-        type="button"
-        @click="openReader(item.url)"
-      >
-        <div class="order-copy">
-          <div class="order-name">{{ item.name }}</div>
-          <div class="order-date">{{ formatHistoryTime(item.time) }} · {{ item.url }}</div>
+      <!-- 微信读书：首页唯一带状态的入口行，位于「我的站点」上方 -->
+      <section class="home-sec">
+        <div
+          class="wx-entry"
+          :class="{ 'is-editing': editingName }"
+          role="button"
+          tabindex="0"
+          :aria-label="`${wereadName}（${wereadLoggedIn ? '已登录' : '未登录'}），点击进入`"
+          @click="onEntryClick"
+          @keydown.enter="onEntryClick"
+        >
+          <div class="wx-entry-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z" />
+              <path d="M12 6.5v13" />
+            </svg>
+          </div>
+          <div class="wx-entry-main">
+            <div class="wx-entry-name">
+              <template v-if="!editingName">
+                <span class="wx-entry-text">{{ wereadName }}</span>
+                <button class="wx-entry-edit" type="button" title="修改名称" aria-label="修改名称" @click.stop="startRename">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="M13.5 6.5l4 4" /></svg>
+                </button>
+              </template>
+              <template v-else>
+                <input
+                  ref="nameInput"
+                  v-model="nameDraft"
+                  class="wx-entry-input"
+                  type="text"
+                  maxlength="20"
+                  aria-label="模块名称"
+                  @click.stop
+                  @keydown.enter.prevent="commitRename"
+                  @blur="commitRename"
+                />
+              </template>
+            </div>
+            <span class="wx-pill" :class="wereadLoggedIn ? 'on' : 'off'">{{ wereadLoggedIn ? '已登录' : '未登录' }}</span>
+          </div>
+          <div class="wx-entry-side">
+            <button v-if="wereadLoggedIn" class="wx-logout" type="button" @click.stop="logoutWeread">退出</button>
+            <button v-else class="wx-logout" type="button" @click.stop="openLogin">登录</button>
+            <button class="wx-action" type="button" @click.stop="onEntryClick">进入</button>
+          </div>
         </div>
-      </button>
-      <div v-if="historyEntries.length" class="sheet-tip">点击任意一条即可打开；同一网址只保留最近一次</div>
-    </section>
+      </section>
+
+      <section class="home-sec">
+        <div class="home-sec-head">
+          <h3 class="home-sec-title">我的站点</h3>
+          <div class="home-sec-acts">
+            <button class="home-sec-act" type="button" @click="editingSites = !editingSites">
+              {{ editingSites ? '完成' : '编辑' }}
+            </button>
+            <button class="home-sec-act" type="button" title="添加站点" aria-label="添加站点" @click="openAddDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+          </div>
+        </div>
+        <div v-if="!mySites.length" class="home-empty">还没有站点，点右上角 ＋ 添加</div>
+        <div v-else class="home-site-grid">
+          <button
+            v-for="(site, index) in mySites"
+            :key="`${site.url}-${index}`"
+            class="home-site-chip mine"
+            type="button"
+            @click="editingSites ? removeMySite(index) : openReader(site.url)"
+          >
+            {{ site.name }}
+            <span v-if="editingSites" class="home-site-del">×</span>
+          </button>
+        </div>
+      </section>
+
+      <section v-if="settings.showHistory && recentEntries.length" class="home-sec">
+        <div class="home-sec-head">
+          <h3 class="home-sec-title">最近</h3>
+          <div class="home-sec-acts">
+            <button class="home-sec-act" type="button" @click="editingRecent = !editingRecent">
+              {{ editingRecent ? '完成' : '编辑' }}
+            </button>
+          </div>
+        </div>
+        <div class="recent-list">
+          <div v-for="item in recentEntries.slice(0, 10)" :key="item.url" class="recent-row">
+            <div class="recent-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 6.5C10.5 5 8.5 4.5 5 4.5v13c3.5 0 5.5.5 7 2 1.5-1.5 3.5-2 7-2v-13c-3.5 0-5.5.5-7 2Z" />
+                <path d="M12 6.5v13" />
+              </svg>
+            </div>
+            <div class="recent-main">
+              <input
+                v-if="recentEditingUrl === item.url"
+                v-model="recentDraftName"
+                class="recent-rename"
+                type="text"
+                maxlength="40"
+                :aria-label="`重命名 ${item.name}`"
+                @keydown.enter.prevent="commitRecentRename"
+                @keydown.esc.prevent="recentEditingUrl = null"
+                @blur="commitRecentRename"
+              />
+              <template v-else>
+                <div class="recent-title">{{ item.name }}</div>
+                <div class="recent-sub" :title="item.url">{{ formatHistoryTime(item.time) }} · {{ item.url }}</div>
+              </template>
+            </div>
+            <template v-if="editingRecent">
+              <button class="recent-act" type="button" title="改名" aria-label="改名" @click="startRecentRename(item)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="M13.5 6.5l4 4" /></svg>
+              </button>
+              <button class="recent-act danger" type="button" title="删除" aria-label="删除" @click="removeRecent(item.url)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 4h4M7 7l1 13h8l1-13" /></svg>
+              </button>
+            </template>
+            <button v-else class="recent-go" type="button" @click="openReader(item.url)">
+              打开
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
 
     <!-- 添加站点弹窗：名称 + 网址，网址填好后自动搜索站点标题 -->
     <!-- no-drag 只在弹窗打开时挂：常驻的全屏 no-drag 蒙层会让整个窗口拖不动 -->
@@ -327,6 +669,33 @@ function close(): void {
           >
             确认
           </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 微信读书扫码登录：隐藏 webview 铺在卡片底下（被白色内容层完全盖住），
+         它加载微信读书网页并保持在线轮询扫码状态，我们只把二维码区域截出来显示 -->
+    <div class="dialog-mask" :class="{ show: loginOpen, 'no-drag': loginOpen }" @click="closeLogin" />
+    <section class="site-dialog wx-dialog" :class="{ show: loginOpen, 'no-drag': loginOpen }" :aria-hidden="!loginOpen">
+      <div class="wx-dialog-box">
+        <webview v-if="loginOpen" ref="loginWebview" class="wx-login-webview" :src="WEREAD_URL" @dom-ready="onLoginDomReady" />
+        <div class="wx-dialog-content">
+          <div class="wx-dialog-head">
+            <div class="wx-dialog-title">{{ wereadName }}登录<span>扫码后自动关闭</span></div>
+            <button class="wx-dialog-close" type="button" aria-label="关闭" @click="closeLogin">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div class="wx-qr" :class="{ 'is-loading': !qrImage }">
+            <img v-if="qrImage" :src="qrImage" alt="微信读书登录二维码" />
+            <svg v-else class="wx-qr-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+          </div>
+          <div class="wx-qr-tip">{{ qrTip }}</div>
+          <div class="wx-qr-sub">{{ qrSub }}</div>
+          <div class="wx-dialog-actions">
+            <button class="wx-dialog-btn accent" type="button" @click="refreshQr">刷新二维码</button>
+            <button class="wx-dialog-btn" type="button" @click="closeLogin">取消</button>
+          </div>
         </div>
       </div>
     </section>

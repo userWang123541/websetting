@@ -1220,22 +1220,24 @@ function onTextOnlyOpacityInput(event: Event): void {
 
 const HISTORY_KEY = 'webpage-setting-history'
 
-/** 阅读窗口每打开一个网页就记一条历史，供首页「历史记录」展示（与首页同源共享 localStorage）。 */
+/** 阅读窗口每打开一个网页就记一条历史，供首页「最近」展示（与首页同源共享 localStorage）。 */
 function recordHistory(url: string): void {
   if (!/^https?:\/\//i.test(url)) return
-  let items: Array<{ url: string; name: string; time: number }> = []
+  type Item = { url: string; name: string; time: number; customName?: boolean }
+  let items: Item[] = []
   try {
     const raw = localStorage.getItem(HISTORY_KEY)
     const parsed: unknown = raw ? JSON.parse(raw) : []
     if (Array.isArray(parsed)) {
       items = parsed.filter(
-        (item): item is { url: string; name: string; time: number } =>
+        (item): item is Item =>
           !!item && typeof item.url === 'string' && typeof item.name === 'string' && typeof item.time === 'number'
       )
     }
   } catch {
     items = []
   }
+  const existing = items.find((item) => item.url === url)
   items = items.filter((item) => item.url !== url)
   let name = url
   try {
@@ -1243,8 +1245,10 @@ function recordHistory(url: string): void {
   } catch {
     name = url.slice(0, 40)
   }
-  items.unshift({ url, name, time: Date.now() })
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 50)))
+  // 用户在首页改过名称：保留自定义名，别被自动抓取的域名覆盖
+  if (existing?.customName && existing.name) name = existing.name
+  items.unshift({ url, name, time: Date.now(), ...(existing?.customName ? { customName: true } : {}) })
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 10)))
 }
 
 function onNavigated(): void {

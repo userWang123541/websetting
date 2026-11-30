@@ -12,10 +12,15 @@ import {
 } from './windows'
 import { IPC } from '../shared'
 import type { AppSettings, PanelPath, WindowKind } from '../shared'
+import { wereadLoggedIn, wereadLogout } from './weread'
 
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => setSettings(patch))
+
+  // 微信读书登录态：读默认会话 Cookie；退出即清掉 weread 域全部 Cookie
+  ipcMain.handle(IPC.wereadStateGet, async () => ({ loggedIn: await wereadLoggedIn() }))
+  ipcMain.handle(IPC.wereadLogout, () => wereadLogout())
 
   ipcMain.handle(IPC.windowOpen, (_event, kind: WindowKind) => {
     // 首页/设置/我的都塞进同一个面板窗口；只有阅读窗口是独立的

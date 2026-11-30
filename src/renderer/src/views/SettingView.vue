@@ -33,7 +33,7 @@ const sections: Array<{ key: SectionKey; icon: string; title: string; desc: stri
   { key: 'window', icon: 'window', title: '网页窗口', desc: '透明度、置顶与点击外隐藏' },
   { key: 'size', icon: 'size', title: '默认窗口尺寸', desc: '软件窗口与网页窗口的默认大小' },
   { key: 'background', icon: 'palette', title: '背景色', desc: '软件界面与工具栏的主题配色' },
-  { key: 'general', icon: 'set', title: '通用', desc: '开机启动与关闭按钮行为' }
+  { key: 'general', icon: 'set', title: '通用', desc: '开机启动、历史记录与关闭按钮行为' }
 ]
 
 const active = ref<SectionKey | null>(null)
@@ -485,6 +485,14 @@ onUnmounted(() => {
                 <button :class="{ on: settings.closeAction === 'hide' }" type="button" @click="set('closeAction', 'hide')">隐藏到托盘</button>
                 <button :class="{ on: settings.closeAction === 'quit' }" type="button" @click="set('closeAction', 'quit')">退出应用</button>
               </div>
+            </div>
+            <div class="set-row">
+              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye" /></svg></span>
+              <div class="set-copy">
+                <div class="set-title">显示历史记录</div>
+                <div class="set-desc">首页「最近」区展示最近阅读的记录</div>
+              </div>
+              <button class="switch" :class="{ on: settings.showHistory }" role="switch" :aria-checked="settings.showHistory" type="button" @click="toggle('showHistory')" />
             </div>
           </div>
           <div class="set-actions">

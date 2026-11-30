@@ -13,6 +13,11 @@ export interface WindowBounds {
   height: number
 }
 
+/** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
+export interface WereadState {
+  loggedIn: boolean
+}
+
 export interface AppSettings {
   // 通用
   autoLaunch: boolean
@@ -44,6 +49,8 @@ export interface AppSettings {
   hideOnBlur: boolean
   /** 软件级关闭按钮行为：hide=隐藏到托盘（软件仍在后台，托盘可唤回），quit=退出整个应用（所有窗口随之关闭） */
   closeAction: 'hide' | 'quit'
+  /** 首页是否显示「最近」阅读历史记录 */
+  showHistory: boolean
   /** 纯文字模式的阅读背景：开启后文字后面铺一层渐变，而不是透出桌面 */
   bgEnabled: boolean
   /** 背景渐变起始色（#rrggbb） */
@@ -99,6 +106,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   alwaysOnTop: true,
   hideOnBlur: true,
   closeAction: 'hide',
+  showHistory: true,
   bgEnabled: false,
   bgFrom: '#f3e2ee',
   bgTo: '#dcf0e6',
@@ -127,6 +135,9 @@ export const IPC = {
   toggleBoss: 'webpage-setting:toggle-boss',
   setOpacity: 'webpage-setting:set-opacity',
   fetchTitle: 'webpage-setting:fetch-title',
+  wereadStateGet: 'webpage-setting:weread-state-get',
+  wereadState: 'webpage-setting:weread-state',
+  wereadLogout: 'webpage-setting:weread-logout',
   ...AUTH_IPC
 } as const
 

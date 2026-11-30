@@ -194,6 +194,11 @@ function broadcast(channel: string, payload: unknown): void {
   for (const win of allWindows()) win.webContents.send(channel, payload)
 }
 
+/** 给所有窗口发一条任意频道的消息（微信读书登录态推送等）。 */
+export function broadcastToAll(channel: string, payload: unknown): void {
+  broadcast(channel, payload)
+}
+
 export function sendCommand(command: WindowCommand): void {
   broadcast(IPC.command, command)
 }

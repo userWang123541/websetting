@@ -56,7 +56,8 @@ function sanitize(raw: unknown): AppSettings {
     'alwaysOnTop',
     'hideOnBlur',
     'authAutoStart',
-    'bgEnabled'
+    'bgEnabled',
+    'showHistory'
   ] as const) {
     if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
   }

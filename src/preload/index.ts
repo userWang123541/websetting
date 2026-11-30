@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
 import type { WebpageSettingApi } from '../shared/api'
-import type { AppSettings, PanelPath, WindowCommand, WindowKind } from '../shared'
+import type { AppSettings, PanelPath, WereadState, WindowCommand, WindowKind } from '../shared'
 import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -33,6 +33,10 @@ const api: WebpageSettingApi = {
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
   fetchSiteTitle: (url: string) => ipcRenderer.invoke(IPC.fetchTitle, url),
+
+  wereadGetState: () => ipcRenderer.invoke(IPC.wereadStateGet),
+  onWereadState: (cb) => on<WereadState>(IPC.wereadState, cb),
+  wereadLogout: () => ipcRenderer.invoke(IPC.wereadLogout),
 
   authGetState: () => ipcRenderer.invoke(IPC.stateGet),
   authApi: <T>(call: AuthApiCall) => ipcRenderer.invoke(IPC.api, call) as Promise<AuthResponse<T>>,
