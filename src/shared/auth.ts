@@ -5,6 +5,8 @@ export interface AuthState {
   account: string
   nick_name: string
   is_vip: boolean
+  /** 永久会员标记：为 true 时不受 vip_end_time 到期限制 */
+  is_permanent: boolean
   /** 会员到期时间戳（ms），0 表示非会员 */
   vip_end_time: number
   create_time: number
@@ -17,6 +19,7 @@ export const EMPTY_AUTH_STATE: AuthState = {
   account: '',
   nick_name: '',
   is_vip: false,
+  is_permanent: false,
   vip_end_time: 0,
   create_time: 0,
   points: 0

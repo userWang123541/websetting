@@ -37,7 +37,7 @@ export interface AppSettings {
   textOnlyColor: string
   /** 纯文字模式的文字透明度（0-100） */
   textOnlyOpacity: number
-  /** 小条模式整行显示：滚动吸附 + 自动把可视高度调成正好一行 */
+  /** 小条模式文字贴顶：滚动吸附 + 自动把可视高度收敛到整数行，底部不留半行 */
   lineSnap: boolean
   /** 自动播放：按行匀速自动滚动网页 */
   autoScroll: boolean
@@ -113,7 +113,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   authPort: 18921,
   authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
-  settingsVersion: 13,
+  settingsVersion: 14,
   bounds: {}
 }
 

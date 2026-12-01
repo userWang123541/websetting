@@ -16,7 +16,8 @@ let countdownTimer: number | null = null
 const pay = reactive({ type: 1, channel: 'pay' as 'pay' | 'alipay', qr: '', orderNo: '', price: '', planName: '' })
 const plans = [
   { type: 1, name: '半年卡', price: '9.90', days: 180 },
-  { type: 2, name: '年卡', price: '17.90', days: 365 }
+  { type: 2, name: '年卡', price: '17.90', days: 365 },
+  { type: 3, name: '永久卡', price: '29.90', days: 0 }
 ]
 const serverInfo = ref<AuthServerInfo | null>(null)
 const vipRemain = ref('')
@@ -28,7 +29,7 @@ const canSubmit = computed(() => {
 })
 
 function tick(): void {
-  vipRemain.value = auth.is_vip ? formatRemain(auth.vip_end_time) : ''
+  vipRemain.value = auth.is_permanent ? '永久有效' : auth.is_vip ? formatRemain(auth.vip_end_time) : ''
 }
 
 let tickTimer: number | null = null
@@ -219,7 +220,7 @@ onUnmounted(() => {
             <div class="me-name">{{ auth.nick_name || auth.account || '闲书用户' }}</div>
             <div class="me-sub">账号 {{ auth.account }}</div>
           </div>
-          <span class="me-pill" :class="{ vip: auth.is_vip }">{{ auth.is_vip ? '会员' : '普通用户' }}</span>
+          <span class="me-pill" :class="{ vip: auth.is_vip }">{{ auth.is_permanent ? '永久会员' : auth.is_vip ? '会员' : '普通用户' }}</span>
         </div>
         <div class="me-row">
           <span class="me-label">积分</span>
@@ -245,7 +246,7 @@ onUnmounted(() => {
           <span class="me-plan-dot" />
           <span class="me-plan-name">{{ plan.name }}<i v-if="plan.type === 1" class="me-plan-tag">推荐</i></span>
           <span class="me-plan-price">¥{{ plan.price }}</span>
-          <span class="me-plan-days">{{ plan.days }} 天</span>
+          <span class="me-plan-days">{{ plan.days ? `${plan.days} 天` : '永久' }}</span>
         </button>
         <div class="me-channel">
           <span class="me-channel-label">支付方式</span>

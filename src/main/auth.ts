@@ -50,6 +50,7 @@ function applyUserData(data: Record<string, unknown>): void {
     account: String(data.account ?? ''),
     nick_name: String(data.nick_name ?? data.account ?? ''),
     is_vip: data.is_vip === '1' || data.is_vip === true,
+    is_permanent: data.is_permanent === '1' || data.is_permanent === true,
     vip_end_time: Number(data.vip_end_time ?? 0),
     create_time: Number(data.create_time ?? state.create_time ?? 0),
     points: Number(data.points ?? state.points ?? 0)

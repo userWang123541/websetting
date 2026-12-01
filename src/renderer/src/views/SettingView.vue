@@ -333,7 +333,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="rd-row">
-              <span class="rd-row-label">整行显示<small>小条模式下当前文字行贴顶</small></span>
+              <span class="rd-row-label">文字自动贴顶<small>小条窗口里停止滚动后，自动把正在读的那一行对齐到顶部，并调整窗口高度让底部正好显示整行</small></span>
               <button class="switch" :class="{ on: settings.lineSnap }" role="switch" :aria-checked="settings.lineSnap" type="button" @click="toggle('lineSnap')" />
             </div>
           </div>

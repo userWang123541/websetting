@@ -110,7 +110,10 @@ function sanitize(raw: unknown): AppSettings {
   }
   // 点击窗口外自动隐藏：老配置没有该字段时沿用默认值
   if (typeof source.hideOnBlur !== 'boolean') next.hideOnBlur = true
-  next.settingsVersion = 13
+  // 整行显示（文字贴顶）默认开启：旧配置可能被关掉，升级后先恢复默认开启；
+  // 这是一次性迁移，之后用户仍可自行关闭。
+  if (version < 14) next.lineSnap = true
+  next.settingsVersion = 14
   return next
 }
 

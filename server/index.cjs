@@ -20,7 +20,7 @@
  * 与真实商业服务不同点：
  *   - 支付无商户私钥，二维码是本地生成的「订单示意码」，支付成功由
  *     /api/user/pay/confirm 手动/模拟回调确认，便于离线演示完整链路。
- *   - 试用到期、VIP 判定全部在服务端完成，客户端只消费 is_vip / vip_end_time。
+ *   - 试用到期、VIP 判定全部在服务端完成，客户端只消费 is_vip / is_permanent / vip_end_time。
  *
  * 数据落盘在 server/data/db.json，可通过环境变量 AUTH_DATA_FILE 覆盖。
  */
@@ -35,11 +35,12 @@ const PORT = Number(process.env.AUTH_PORT || 18921)
 const DATA_FILE = process.env.AUTH_DATA_FILE || path.join(__dirname, 'data', 'db.json')
 const TRIAL_MS = 24 * 60 * 60 * 1000 // 免费体验 1 天
 
-// 套餐：type -> { name, price(分), days }
+// 套餐：type -> { name, price(分), days, permanent? }
+// 与客户端「我的」页套餐列表保持一致，避免展示价格与实际下单/到账时长不符。
 const PLANS = {
-  1: { name: '月卡', price: 980, days: 30 },
-  2: { name: '季卡', price: 2500, days: 90 },
-  3: { name: '年卡', price: 6800, days: 365 }
+  1: { name: '半年卡', price: 990, days: 180 },
+  2: { name: '年卡', price: 1790, days: 365 },
+  3: { name: '永久卡', price: 2990, days: 0, permanent: true }
 }
 
 const PAY_CHANNEL = { pay: 'wechat', alipay: 'alipay' }
@@ -110,14 +111,16 @@ function outTradeNo() {
 function now() {
   return Date.now()
 }
+
 function accountFrom(req) {
   const auth = req.headers.authorization || ''
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
   return db.tokens[token] ? { token, account: db.tokens[token] } : null
 }
 
-/** 服务端权威结算：到期就把 is_vip 置 0（对应原版 check_token / timer 的判定） */
+/** 服务端权威结算：永久会员不过期；普通会员到期就把 is_vip 置 0 */
 function syncVip(user) {
+  if (user.is_permanent) return true
   if (user.is_vip === 1 && user.vip_end_time && user.vip_end_time <= now()) {
     user.is_vip = 0
     saveDb()
@@ -132,6 +135,7 @@ function publicUser(account) {
     account: u.account,
     nick_name: u.nick_name || u.account,
     is_vip: isVip ? '1' : '0',
+    is_permanent: !!u.is_permanent,
     vip_end_time: isVip ? u.vip_end_time : 0,
     create_time: u.create_time,
     points: u.points || 0
@@ -178,9 +182,14 @@ function bodyOf(req) {
   })
 }
 
-function grantVip(user, days) {
-  const base = user.vip_end_time > now() ? user.vip_end_time : now()
-  user.vip_end_time = base + days * 24 * 60 * 60 * 1000
+function grantVip(user, days, permanent = false) {
+  if (permanent) {
+    // 永久卡不依赖到期时间戳，用独立标记发货，避免用极大时间戳带来的溢出/展示问题
+    user.is_permanent = true
+  } else {
+    const base = user.vip_end_time > now() ? user.vip_end_time : now()
+    user.vip_end_time = base + days * 24 * 60 * 60 * 1000
+  }
   user.is_vip = 1
   saveDb()
 }
@@ -313,7 +322,7 @@ async function handle(req, res) {
     const account = db.tokens[token]
     if (!account) return fail(res, 1001, '登录已失效')
     const info = publicUser(account)
-    return ok(res, { is_vip: info.is_vip, vip_end_time: info.vip_end_time })
+    return ok(res, { is_vip: info.is_vip, is_permanent: info.is_permanent, vip_end_time: info.vip_end_time })
   }
 
   // ---- 创建支付订单（微信 / 支付宝）----
@@ -359,8 +368,8 @@ async function handle(req, res) {
     const plan = PLANS[order.type] || PLANS[1]
     const user = db.users[order.account]
     if (user) {
-      grantVip(user, plan.days)
-      addJf(order.account, '会员充值', plan.days)
+      grantVip(user, plan.days, plan.permanent)
+      addJf(order.account, '会员充值', plan.permanent ? 365 : plan.days)
     }
     saveDb()
     return ok(res, publicUser(order.account))

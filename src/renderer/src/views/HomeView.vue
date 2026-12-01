@@ -447,8 +447,11 @@ function refreshQr(): void {
 function onVisibilityChange(): void {
   // 面板收起后不再后台轮询微信读书；下次点「去登录」重新拉二维码
   if (document.hidden && loginOpen.value) closeLogin()
-  // 阅读窗口写入的历史在另一渲染进程里，回到面板时重新读一次
-  if (!document.hidden) refreshRecent()
+  // 从阅读窗口回到面板时，历史和微信读书登录态都要重新读一次
+  if (!document.hidden) {
+    refreshRecent()
+    void refreshWereadState()
+  }
 }
 
 /** 跨窗口 localStorage 变更：阅读窗口新记一条历史时即时同步到「最近」 */

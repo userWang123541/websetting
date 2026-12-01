@@ -1,4 +1,4 @@
-import { session } from 'electron'
+import { app, session } from 'electron'
 
 /**
  * 微信读书登录态：不自己存账号，直接看默认会话里 weread 域的 Cookie。
@@ -6,18 +6,21 @@ import { session } from 'electron'
  * 扫码成功后 Cookie 由网页写入并由 Electron 自动落盘，重启后依然是登录态。
  */
 export const WEREAD_URL = 'https://weread.qq.com'
-/** 网页版登录成功后写入的用户标识 Cookie；有它即视为已登录。 */
-const LOGIN_COOKIE = 'wr_vid'
+/** 只认这两个实际登录凭证：wr_skey 是会话 key，wr_rt 是长效票据。 */
+const LOGIN_COOKIES = new Set(['wr_skey', 'wr_rt'])
 const DOMAIN_SUFFIX = /(^|\.)weread\.qq\.com$/
 
 let lastKnown: boolean | null = null
 let notify: ((state: boolean) => void) | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
+let watching = false
 
 export async function wereadLoggedIn(): Promise<boolean> {
   try {
-    const cookies = await session.defaultSession.cookies.get({ url: WEREAD_URL })
-    return cookies.some((cookie) => cookie.name === LOGIN_COOKIE)
+    const cookies = await session.defaultSession.cookies.get({ domain: 'weread.qq.com' })
+    const valid = cookies.filter((cookie) => !!cookie.value && DOMAIN_SUFFIX.test(cookie.domain || ''))
+    // 有会话凭证才算登录；wr_vid 只是用户 ID，退出后可能残留，不能单靠它判断。
+    return valid.some((cookie) => LOGIN_COOKIES.has(cookie.name))
   } catch {
     return false
   }
@@ -35,7 +38,7 @@ async function refresh(force = false): Promise<void> {
 /** 退出登录：清掉 weread 域下的全部 Cookie（wr_vid / wr_skey 等）。 */
 export async function wereadLogout(): Promise<void> {
   try {
-    const cookies = await session.defaultSession.cookies.get({ url: WEREAD_URL })
+    const cookies = await session.defaultSession.cookies.get({ domain: 'weread.qq.com' })
     await Promise.all(
       cookies
         .filter((cookie) => DOMAIN_SUFFIX.test(cookie.domain || ''))
@@ -49,6 +52,12 @@ export async function wereadLogout(): Promise<void> {
 
 /** app ready 后调用一次：挂 Cookie 变更监听，并把变化推给回调。 */
 export function watchWeread(send: (loggedIn: boolean) => void): void {
+  if (watching) {
+    notify = send
+    void refresh(true)
+    return
+  }
+  watching = true
   notify = send
   session.defaultSession.cookies.on('changed', (_event, cookie) => {
     if (!DOMAIN_SUFFIX.test(cookie.domain || '')) return
@@ -59,5 +68,8 @@ export function watchWeread(send: (loggedIn: boolean) => void): void {
       void refresh()
     }, 150)
   })
+  // Cookie 事件可能发生在面板窗口还没挂载监听的时候，回到窗口和定时都补一次复检。
+  app.on('browser-window-focus', () => void refresh())
+  setInterval(() => void refresh(), 30_000)
   void refresh(true)
 }

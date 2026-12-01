@@ -1957,12 +1957,17 @@ input[type="color"] {
   background: var(--moss-soft);
 }
 
-/* 收起后仍留一点可见度，否则用户找不到展开入口 */
+/* 收起后先留一点可见度，3 秒后淡出；鼠标移上来再显示 */
 .toolbar-handle.is-hidden {
   opacity: 0.55;
 }
 
-.toolbar-handle.is-hidden:hover {
+.toolbar-handle.is-hidden.is-faded {
+  opacity: 0;
+}
+
+.toolbar-handle.is-hidden:hover,
+.toolbar-handle.is-hidden.is-faded:hover {
   opacity: 1;
 }
 
