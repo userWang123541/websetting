@@ -6,16 +6,21 @@
  *   /api/user/code        发送验证码
  *   /api/user/register    注册（赠送 1 天体验会员）
  *   /api/user/login       登录
+ *   /api/user/logout      退出登录（服务端吊销 token）
  *   /api/user/check_token 校验 token（服务端判定 VIP 是否到期）
  *   /api/user/token       用户信息
  *   /api/user/timer       心跳（服务端顺带结算到期）
  *   /api/user/pay         创建微信订单
  *   /api/user/alipay      创建支付宝订单
  *   /api/user/pay/list    订单列表
+ *   /api/user/pay/confirm 模拟支付回调（确认后发货）
  *   /api/user/dhm         兑换码
  *   /api/user/qd          签到
  *   /api/user/jf_list     积分明细
  *   /api/user/update      修改密码
+ *   /api/health           健康检查
+ *   /api/admin/grant      管理接口：给账号加 VIP
+ *   /api/admin/dhm        管理接口：生成兑换码
  *
  * 与真实商业服务不同点：
  *   - 支付无商户私钥，二维码是本地生成的「订单示意码」，支付成功由
@@ -150,6 +155,14 @@ function fail(res, code, msg) {
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify({ code, msg }))
 }
+/** 统一登录态校验：失败时直接写好响应并告知调用方结束处理 */
+function requireLogin(res, sess) {
+  if (!sess) {
+    fail(res, 1001, '请先登录')
+    return false
+  }
+  return true
+}
 
 function bodyOf(req) {
   return new Promise((resolve) => {
@@ -247,15 +260,11 @@ async function handle(req, res) {
       create_time: now(),
       is_vip: 0,
       vip_end_time: 0,
-      points: 0,
-      trial_used: false
+      points: 0
     }
     // 新用户注册获得 1 天会员体验资格（与 Thief 注册页文案一致）
-    if (!user.trial_used) {
-      user.trial_used = true
-      user.is_vip = 1
-      user.vip_end_time = now() + TRIAL_MS
-    }
+    user.is_vip = 1
+    user.vip_end_time = now() + TRIAL_MS
     db.users[account] = user
     delete db.codes[phone]
     const token = makeToken()
@@ -279,14 +288,18 @@ async function handle(req, res) {
 
   // ---- 修改密码 ----
   if (p === '/api/user/update' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     const user = db.users[sess.account]
     if (user.hash !== hashPassword(String(b.passwd || ''), user.salt)) {
       return fail(res, 1001, '原密码错误')
     }
+    const newPasswd = String(b.new_passwd || '')
+    if (!newPasswd.trim() || newPasswd.trim().length < 6) {
+      return fail(res, 1001, '新密码不能为空且至少 6 位')
+    }
     const salt = crypto.randomBytes(16).toString('hex')
     user.salt = salt
-    user.hash = hashPassword(String(b.new_passwd || ''), salt)
+    user.hash = hashPassword(newPasswd, salt)
     saveDb()
     return ok(res, {})
   }
@@ -301,8 +314,8 @@ async function handle(req, res) {
 
   // ---- 校验 token（客户端进入付费功能前调用，服务端在此判定到期）----
   if (p === '/api/user/check_token' && (req.method === 'GET' || req.method === 'POST')) {
-    // 优先用 Authorization 头的登录态，避免 token 出现在 URL query（易进日志/历史）
-    const token = String((sess && sess.token) || b.token || url.searchParams.get('token') || '')
+    // 只接受 Authorization 头或 body，杜绝 token 出现在 URL query（易进日志/历史）
+    const token = String((sess && sess.token) || b.token || '')
     const account = db.tokens[token]
     if (!account) return fail(res, 1001, '登录已失效')
     return ok(res, { token, ...publicUser(account) })
@@ -328,7 +341,7 @@ async function handle(req, res) {
   // ---- 创建支付订单（微信 / 支付宝）----
   if ((p === '/api/user/pay' || p === '/api/user/alipay') && req.method === 'POST') {
     // 只认登录态账号，杜绝在 body 里指定他人账号下单
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     const account = sess.account
     if (!db.users[account]) return fail(res, 1001, '请先登录')
     const type = Number(b.type || 1)
@@ -348,7 +361,7 @@ async function handle(req, res) {
     }
     db.orders.unshift(order)
     saveDb()
-    // 二维码内容=本地确认地址+订单号，扫码/模拟支付后走 confirm 完成发货
+    // 二维码内容只含数字订单号，扫码/模拟支付后走 confirm 完成发货
     const payload = String(order.out_trade_no).replace(/\D/g, '').slice(0, 40)
     const img = qrPng(payload).toString('base64')
     return ok(res, { img, out_trade_no: order.out_trade_no, pay_price: order.pay_price, pay_name: plan.name, type })
@@ -357,7 +370,7 @@ async function handle(req, res) {
   // ---- 模拟支付回调（真实环境应由支付平台服务端 notify 调用并验签）----
   // 本地演示无商户私钥，改为强制登录态 + 订单归属校验，避免任意调用给自己发货
   if (p === '/api/user/pay/confirm' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     const outTradeNoValue = String(b.out_trade_no || '')
     const order = db.orders.find((o) => o.out_trade_no === outTradeNoValue)
     if (!order) return fail(res, 1001, '订单不存在')
@@ -377,7 +390,7 @@ async function handle(req, res) {
 
   // ---- 订单列表 ----
   if (p === '/api/user/pay/list' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     const list = db.orders
       .filter((o) => o.account === sess.account)
       .slice(0, 50)
@@ -394,28 +407,31 @@ async function handle(req, res) {
 
   // ---- 兑换码 ----
   if (p === '/api/user/dhm' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     const code = String(b.code || '').trim().toUpperCase()
     const rec = db.dhm[code]
     if (!rec) return fail(res, 1002, '兑换码不存在')
     if (rec.used) return fail(res, 1003, '兑换码已被使用')
+    const user = db.users[sess.account]
+    if (!user) return fail(res, 1001, '账号不存在')
     rec.used = true
-    grantVip(db.users[sess.account], rec.days)
+    grantVip(user, rec.days)
     saveDb()
     return ok(res, publicUser(sess.account))
   }
 
   // ---- 签到 / 积分 ----
   if (p === '/api/user/qd' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
-    const today = new Date().toISOString().slice(0, 10)
+    if (!requireLogin(res, sess)) return
+    const d = new Date()
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     if (db.qd[sess.account] === today) return fail(res, 1002, '今天已签到')
     db.qd[sess.account] = today
     addJf(sess.account, '每日签到', 1)
     return ok(res, { integral: 1 })
   }
   if (p === '/api/user/jf_list' && req.method === 'POST') {
-    if (!sess) return fail(res, 1001, '请先登录')
+    if (!requireLogin(res, sess)) return
     return ok(res, db.jf[sess.account] || [])
   }
 
@@ -456,5 +472,3 @@ server.listen(PORT, '127.0.0.1', () => {
     console.log(`[auth] 管理接口临时密钥(X-Admin-Key): ${ADMIN_KEY}`)
   }
 })
-
-module.exports = { server, PLANS }

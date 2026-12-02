@@ -52,22 +52,3 @@ export async function authApi<T = unknown>(
     authStatus.busy = false
   }
 }
-
-/**
- * 付费功能门禁：对应 Thief 的 onCheckIsVip()。
- * 每次进入付费功能前先向服务端校验 token（会员到期由服务端判定），
- * 未登录 / 非会员返回 false 并给出对应提示。
- */
-export async function checkIsVip(showMessage = true): Promise<boolean> {
-  // token 经主进程自动附加到 Authorization 头，不放 URL query，避免泄露
-  const res = await authApi('/api/user/check_token', 'GET')
-  if (res.code !== 0) {
-    if (showMessage) flashAuth('登录已失效，请先登录')
-    return false
-  }
-  if (!auth.is_vip) {
-    if (showMessage) flashAuth('您不是会员，请点击账号中心开通')
-    return false
-  }
-  return true
-}

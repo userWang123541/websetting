@@ -206,4 +206,4 @@ function qrPng(digits, scale = 6) {
   ])
 }
 
-module.exports = { qrPng, makeMatrix }
+module.exports = { qrPng }

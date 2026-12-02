@@ -8,7 +8,6 @@ export type WindowCommand =
   | 'toolbar'
   | 'show-toolbar'
   | 'focus-web'
-  | 'show-home'
   | 'one-line-on'
   | 'one-line-off'
 /** 首页/设置/我的共用的同一个面板窗口里的路由 */
@@ -19,6 +18,8 @@ export interface WindowBounds {
   y: number
   width: number
   height: number
+  /** 一行模式实测行高：下次启动可直接以一行高度打开，不必等网页测完再缩 */
+  oneLineHeight?: number
 }
 
 /** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
@@ -37,13 +38,11 @@ export interface AppSettings {
   webUrl: string
   webZoom: number
   userAgent: 'desktop' | 'mobile'
-  /** 纯文字模式总开关 */
+  /** 去背景开关：网页背景透明，保留图片等内容；内部键名沿用 textOnly 以兼容旧配置 */
   textOnly: boolean
-  /** 纯文字模式的处理方式 */
-  textOnlyMode: 'removeBg' | 'textOnly'
-  /** 纯文字模式的文字颜色（#rrggbb） */
+  /** 去背景的文字颜色（#rrggbb） */
   textOnlyColor: string
-  /** 纯文字模式的文字透明度（0-100） */
+  /** 去背景的文字透明度（0-100） */
   textOnlyOpacity: number
   /** 一行模式（与文字贴顶吸附一体）：把阅读窗口压到一行、滚动吸附并按整行收敛 */
   lineSnap: boolean
@@ -59,12 +58,6 @@ export interface AppSettings {
   closeAction: 'hide' | 'quit'
   /** 首页是否显示「最近」阅读历史记录 */
   showHistory: boolean
-  /** 纯文字模式的阅读背景：开启后文字后面铺一层渐变，而不是透出桌面 */
-  bgEnabled: boolean
-  /** 背景渐变起始色（#rrggbb） */
-  bgFrom: string
-  /** 背景渐变结束色（#rrggbb） */
-  bgTo: string
   /** 本地用户服务端口；改地址后需重启应用 */
   authPort: number
   /** 是否随应用自动启动本地用户服务 */
@@ -104,7 +97,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   webZoom: 1,
   userAgent: 'desktop',
   textOnly: false,
-  textOnlyMode: 'removeBg',
   textOnlyColor: '#ffffff',
   textOnlyOpacity: 100,
   lineSnap: false,
@@ -115,9 +107,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideOnBlur: true,
   closeAction: 'hide',
   showHistory: true,
-  bgEnabled: false,
-  bgFrom: '#f3e2ee',
-  bgTo: '#dcf0e6',
   authPort: 18921,
   authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
@@ -137,10 +126,9 @@ export const IPC = {
   windowResize: 'webpage-setting:window-resize',
   windowResizeBy: 'webpage-setting:window-resize-by',
   windowMoveBy: 'webpage-setting:window-move-by',
+  /** 渲染层 → 主进程：一行模式把阅读窗口压到指定高度（DIP） */
+  oneLineFit: 'webpage-setting:one-line-fit',
   debugLog: 'webpage-setting:debug-log',
-  hideAll: 'webpage-setting:hide-all',
-  showAll: 'webpage-setting:show-all',
-  toggleBoss: 'webpage-setting:toggle-boss',
   setOpacity: 'webpage-setting:set-opacity',
   fetchTitle: 'webpage-setting:fetch-title',
   wereadStateGet: 'webpage-setting:weread-state-get',
@@ -149,5 +137,4 @@ export const IPC = {
   ...AUTH_IPC
 } as const
 
-export { AUTH_IPC } from './auth'
 export type { AuthState, AuthResponse, AuthApiCall } from './auth'

@@ -40,7 +40,7 @@ function openDefaultView(): void {
   // 再次唤起（二次启动实例/Dock 激活）：阅读窗口还在就恢复上次的阅读页面，
   // 与托盘左键一致；没有阅读窗口才进面板首页。
   const reader = getWindow('web')
-  if (reader && !reader.isDestroyed()) showAll()
+  if (reader) showAll()
   else openPanel('/home')
 }
 
@@ -318,7 +318,7 @@ if (!app.requestSingleInstanceLock()) {
             after.width > before.width ? '(已放大)' : '(未变化?)'
           )
         }
-        // 纯文字模式诊断：钻进 guest 网页，把注入状态挖出来落盘，
+        // 去背景诊断：钻进 guest 网页，把注入状态挖出来落盘，
         // 用于排查「设置了黑字但页面看不到/颜色不对」一类问题
         if (win) {
           try {
@@ -380,7 +380,7 @@ if (!app.requestSingleInstanceLock()) {
                   });
                 })()
               `)
-              console.log('[selftest] guest 纯文字诊断:', diag)
+              console.log('[selftest] guest 去背景诊断:', diag)
               fs.writeFileSync(path.join(root, '_diag_guest.json'), String(diag))
               try {
                 const image = await guest.capturePage()
@@ -390,10 +390,10 @@ if (!app.requestSingleInstanceLock()) {
                 console.warn('[selftest] guest 截图失败', error)
               }
             } else {
-              console.log('[selftest] 未取得 guest（纯文字诊断跳过）')
+              console.log('[selftest] 未取得 guest（去背景诊断跳过）')
             }
           } catch (error) {
-            console.warn('[selftest] 纯文字诊断失败', error)
+            console.warn('[selftest] 去背景诊断失败', error)
           }
         }
         for (const kind of ['setting', 'web'] as const) {

@@ -10,19 +10,15 @@
   --accent-deep: #2C6E8F;
   --accent-soft: #EAF4F8;
   --accent-line: #C5DBE7;
-  --wechat: var(--accent-deep); /* 微信读书入口标记统一用主题色，不再用品牌绿 */
   --line: #DFE8EE;
   --white: #FFFFFF;
   --danger: #B55A50;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --serif: var(--sans);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --radius: 12px;
   --shadow: 0 18px 48px -26px rgba(51, 69, 79, 0.22);
 
   /* 字阶：中文最小 11px，单一家族，靠字重和留白建立层级 */
-  --text-display: 26px;
-  --text-title: 20px;
   --text-section: 15px;
   --text-body: 13px;
   --text-label: 12px;
@@ -34,17 +30,7 @@
   --moss-soft: var(--accent-soft);
   --moss-line: var(--accent-line);
   --seal: var(--accent-deep);
-  --price: var(--accent-deep);
-  --bg: var(--paper);
   --panel: var(--white);
-  --text: var(--ink);
-  --muted: var(--ink-3);
-  --line-soft: var(--line);
-  --soft-line: var(--line);
-  --surface-2: var(--paper-2);
-  --navy: var(--accent);
-  --navy-deep: var(--accent-deep);
-  --navy-soft: var(--accent-soft);
 }
 
 * {
@@ -124,10 +110,6 @@ select:focus-visible,
   border-radius: 16px;
   background: linear-gradient(180deg, #F7FBFE 0%, #FFFFFF 42%);
   box-shadow: var(--shadow);
-}
-
-.app-shell.is-web:not(.text-only) {
-  background: linear-gradient(180deg, #F7FBFE 0%, #FFFFFF 42%);
 }
 
 /* 首页参考稿样式：柔和渐变底 + 白色卡片，顶栏和导航融入背景 */
@@ -486,26 +468,6 @@ input[type="color"] {
   margin-bottom: 24px;
 }
 
-.set-group-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px 3px;
-  color: var(--accent-deep);
-  font-family: var(--sans);
-  font-size: var(--text-section);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.set-group-title::before {
-  content: "";
-  width: 3px;
-  height: 14px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
 .set-group-hint {
   margin: 0 0 11px 14px;
   color: var(--ink-3);
@@ -633,25 +595,6 @@ input[type="color"] {
   padding-left: 39px;
 }
 
-.range-value {
-  min-width: 42px;
-  color: var(--accent-deep);
-  font-size: var(--text-label);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.port-input {
-  width: 92px;
-  flex: 0 0 92px;
-  text-align: center;
-}
-
-.address-editor input {
-  flex: 1;
-}
-
 .size-control {
   flex: 0 0 auto;
   display: flex;
@@ -663,6 +606,12 @@ input[type="color"] {
   width: 92px;
   flex: 0 0 92px;
   text-align: center;
+}
+
+/* 整行模式下高度由行距自动决定，输入框只读态要有明确视觉反馈 */
+.size-control input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .set-actions {
@@ -779,54 +728,6 @@ input[type="color"] {
   stroke-linejoin: round;
 }
 
-/* ---------- 背景色：预设色板与预览 ---------- */
-.swatch-row {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 8px;
-}
-
-.swatch {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 2px solid transparent;
-  border-radius: 10px;
-  cursor: pointer;
-  outline: 1px solid rgba(51, 69, 79, 0.14);
-  outline-offset: -1px;
-  transition: transform 0.2s var(--ease), border-color 0.2s var(--ease);
-}
-
-.swatch:hover {
-  transform: translateY(-2px);
-}
-
-.swatch.on {
-  border-color: var(--accent-deep);
-}
-
-/* ---------- 背景色主题 ----------
-   软件界面（首页/设置/我的）整体使用用户渐变；
-   阅读窗口只染工具条（.toolbar-stack），网页内容不受影响。
-   渐变值由 App.vue / WebView.vue 通过 --theme-gradient 变量下发。 */
-.app-shell.theme-bg {
-  background: var(--theme-gradient);
-}
-
-.app-shell.theme-bg .panel-head {
-  background: transparent;
-}
-
-.toolbar-stack.theme-bg {
-  background: var(--theme-gradient);
-}
-
-.toolbar-stack.theme-bg .chrome,
-.toolbar-stack.theme-bg .toolbar-row {
-  background: transparent;
-}
-
 /* 默认窗口尺寸：面板较窄时，宽高输入换到标题下一行整行铺开。
    用 grid + minmax(0,1fr)：number input 约有 130px 固有宽度，
    flex 收不动的场景下轨道宽度会强制钳制，保证不超框。 */
@@ -869,155 +770,6 @@ input[type="color"] {
   width: 0;
   height: 0;
   overflow: hidden;
-}
-
-.wx-hero {
-  position: relative;
-  overflow: hidden;
-  padding: 25px 22px 23px;
-  border: 1px solid var(--accent-line);
-  border-radius: 18px;
-  background: linear-gradient(145deg, var(--accent-soft), var(--paper));
-  color: var(--ink);
-  text-align: center;
-}
-
-.wx-mark {
-  position: relative;
-  z-index: 1;
-  width: 60px;
-  height: 60px;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 14px;
-  border-radius: 17px;
-  background: var(--wechat);
-}
-
-.wx-mark svg {
-  width: 35px;
-  height: 35px;
-  fill: none;
-  stroke: var(--white);
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.wx-hero h2 {
-  position: relative;
-  z-index: 1;
-  font-family: var(--sans);
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.wx-hero p {
-  position: relative;
-  z-index: 1;
-  margin-top: 9px;
-  color: var(--ink-2);
-  font-size: var(--text-label);
-  line-height: 1.7;
-}
-
-.wx-btn {
-  position: relative;
-  z-index: 1;
-  min-width: 168px;
-  min-height: 44px;
-  margin-top: 19px;
-  padding: 0 24px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--accent-deep);
-  color: var(--white);
-  font-size: var(--text-body);
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.2s var(--ease), background 0.2s var(--ease);
-}
-
-.wx-btn:hover {
-  background: #255F7C;
-  transform: translateY(-2px);
-}
-
-.wx-secondary {
-  position: relative;
-  z-index: 1;
-  margin-top: 13px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-3);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.wx-secondary:hover {
-  color: var(--accent-deep);
-}
-
-.feature-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.feature-row:last-child {
-  border-bottom: 0;
-}
-
-.feature-icon {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--moss-soft);
-  color: var(--moss-deep);
-}
-
-.feature-icon svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.feature-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.feature-title {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.feature-desc {
-  margin-top: 4px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  line-height: 1.5;
-}
-
-.keycap {
-  flex: 0 0 auto;
-  padding: 4px 8px;
-  border: 1px solid var(--accent-line);
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .login-window-bar {
@@ -1574,143 +1326,6 @@ input[type="color"] {
   margin-top: 10px;
 }
 
-.sheet-mask {
-  position: absolute;
-  inset: 0;
-  z-index: 70;
-  background: rgba(51, 69, 79, 0.34);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.3s var(--ease);
-}
-
-.sheet-mask.show {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.sheet {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 71;
-  max-height: 76%;
-  overflow-y: auto;
-  padding: 8px 22px 24px;
-  border-top: 1px solid var(--line);
-  border-radius: 20px 20px 0 0;
-  background: var(--paper);
-  box-shadow: 0 -16px 38px -20px rgba(51, 69, 79, 0.22);
-  transform: translateY(102%);
-  transition: transform 0.35s var(--ease);
-}
-
-.sheet.show {
-  transform: translateY(0);
-}
-
-.sheet::before {
-  content: "";
-  display: block;
-  width: 36px;
-  height: 4px;
-  margin: 0 auto 14px;
-  border-radius: 99px;
-  background: var(--line);
-}
-
-.sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.sheet-title {
-  font-family: var(--sans);
-  font-size: var(--text-section);
-  font-weight: 600;
-}
-
-.sheet-close {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--paper-2);
-  color: var(--ink-2);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.sheet-tip {
-  margin-top: 10px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  line-height: 1.7;
-  text-align: center;
-}
-
-.order-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.order-item:last-child {
-  border-bottom: 0;
-}
-
-.order-icon {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--moss-soft);
-  color: var(--moss-deep);
-}
-
-.order-icon svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-}
-
-.order-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.order-name {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.order-date {
-  margin-top: 3px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-}
-
-.order-status {
-  flex: 0 0 auto;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  font-weight: 600;
-}
-
-.order-status.paid {
-  color: var(--moss-deep);
-}
-
 .empty {
   padding: 20px 0;
   color: var(--ink-3);
@@ -1829,10 +1444,6 @@ input[type="color"] {
   align-items: center;
   gap: 7px;
   flex: 0 0 auto;
-}
-
-.toolbar-row.address-row {
-  min-height: 42px;
 }
 
 .toolbar-row .btn {
@@ -2068,11 +1679,6 @@ input[type="color"] {
     padding: 0 7px;
   }
 
-  .wx-hero {
-    padding-right: 16px;
-    padding-left: 16px;
-  }
-
   .web-home {
     padding: 22px 18px 26px;
   }
@@ -2095,10 +1701,6 @@ input[type="color"] {
 }
 
 /* ---- 新版首页：网址/搜索 + 我的站点 ---- */
-.home-v2 {
-  padding-top: 12px;
-}
-
 .home-search {
   display: flex;
   align-items: center;
@@ -2205,36 +1807,6 @@ input[type="color"] {
   color: var(--ink-3);
   font-size: var(--text-label);
   text-align: center;
-}
-
-/* 历史记录弹层 */
-.history-item {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-
-.history-item:hover .order-name {
-  color: var(--accent-deep);
-}
-
-.sheet-head .sheet-clear {
-  margin-left: auto;
-  margin-right: 8px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--accent-deep);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.sheet-head .sheet-clear:hover {
-  background: var(--accent-soft);
 }
 
 @media (max-width: 560px) {

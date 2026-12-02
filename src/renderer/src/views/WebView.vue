@@ -113,9 +113,9 @@ const HIDE_WEREAD_UI_SCRIPT = `
 })(__ENABLED__)
 `
 
-// ---- 纯文字模式 ----
+// ---- 去背景 ----
 // 普通网页：透明所有背景（含 html/body，透出桌面）、统一文字颜色/透明度；
-// 只留文字模式再隐藏图片视频等元素。canvas 不在 CSS 里隐藏，交给覆盖层脚本。
+// 图片、视频等媒体内容保留。canvas 不在 CSS 里隐藏，交给覆盖层脚本。
 // 注入用 adoptedStyleSheets（构造式样式表）：GitLab 等严格 CSP 页面会拦 <style> 标签，
 // 这种方式不受 CSP 限制；样式表挂在 window 上复用，参数变化时 replaceSync 热更新。
 const TEXT_ONLY_STYLE_SCRIPT = `
@@ -127,10 +127,6 @@ const TEXT_ONLY_STYLE_SCRIPT = `
       '*,*::before,*::after{background-color:transparent!important;background-image:none!important;' +
       'box-shadow:none!important;text-shadow:none!important;color:' + c + '!important;' +
       '-webkit-text-fill-color:' + c + '!important}';
-    if (p.mode === 'textOnly') {
-      css += 'img,video,svg,picture,object,embed,iframe,figure{' +
-        'display:none!important}';
-    }
   }
   var sheet = window.__webpage_setting_text_sheet;
   if (!p.enabled) {
@@ -446,11 +442,6 @@ interface AutoScrollStatus {
 }
 
 const webview = ref<WebviewElement | null>(null)
-/** 主题渐变：只染工具条（标题栏+设置行），网页内容不受影响。
- *  通过 CSS 变量下发给 .toolbar-stack，面板窗口（App.vue）用同一变量整体换肤。 */
-const themeGradient = computed(
-  () => (settings.bgEnabled ? `linear-gradient(135deg, ${settings.bgFrom}, ${settings.bgTo})` : '')
-)
 const address = ref(settings.webUrl)
 /** webview 的固定初始 src：之后的导航全部走显式 loadURL，避免改设置时
  *  src 绑定和 loadURL 同时触发两次加载。 */
@@ -708,7 +699,6 @@ interface LineInfo {
   canvas?: string
   rej?: string
   first?: string
-  debug?: string
 }
 
 /**
@@ -1044,6 +1034,9 @@ let lineSnapSettledY = Number.NaN
 let lineSnapPixelAt = 0
 let lineSnapNoteAt = 0
 let lineSnapNote = ''
+/** 最近一次 DOM 实测到的真实行距（CSS px）。canvas 模式下 DOM 找不到行，
+ *  但 computedStyle 仍能拿到 line-height，这个值交给截屏兜底当标尺。 */
+let lastKnownPitch = 0
 
 // 兼容块外引用：这些变量在 resize / 设置变化时会被置位，简化实现里只当作"需要重新校准"
 let lineFitDirty = true
@@ -1064,12 +1057,112 @@ function noteLineSnap(message: string, force = false): void {
   window.api.debugLog(`[linesnap] ${message}`)
 }
 
+/**
+ * 微信读书 canvas 模式专用：直接读正文 canvas 的像素找文字行。
+ * 普通 DOM 脚本在 canvas 模式下 getClientRects 全空（文字层 display:none），
+ * 而截屏兜底只能看到一行的高度、算不出行距。canvas 是完整章节画布（几千 px 高），
+ * 可以在上面量出真实行距与顶行切口，精度不受窗口高度影响。
+ *
+ * 返回 canvas 坐标系里的行网格：topInCanvas 是视口顶部落在 canvas 上的 y，
+ * pitch 是行距，phase 是视口顶部相对行网格的相位。
+ */
+const CANVAS_LINE_SCRIPT = `
+(function () {
+  var vh = window.innerHeight || 0;
+  if (!vh) return null;
+  var cs = document.querySelectorAll('canvas');
+  var best = null, bestH = 0;
+  for (var i = 0; i < cs.length; i++) {
+    var c = cs[i];
+    var r = c.getBoundingClientRect();
+    if (r.width < 150 || r.height < 200) continue;
+    if (r.bottom <= 0 || r.top >= vh) continue;
+    if (c.width < 150 || c.height < 200) continue;
+    if (c.height > bestH) { bestH = c.height; best = c; }
+  }
+  if (!best) return null;
+  var ctx;
+  try { ctx = best.getContext('2d'); } catch (e) { return null; }
+  if (!ctx) return null;
+  var W = best.width, H = best.height;
+  var rect = best.getBoundingClientRect();
+  var scale = rect.height > 0 ? H / rect.height : 1;
+  var xs = [0.12, 0.3, 0.5, 0.7, 0.86].map(function (f) {
+    return Math.max(0, Math.min(W - 1, Math.round(W * f)));
+  });
+  var cols = [];
+  for (var xi = 0; xi < xs.length; xi++) {
+    try { cols.push(ctx.getImageData(xs[xi], 0, 1, H).data); } catch (e) {}
+  }
+  if (!cols.length) return null;
+  var inked = new Array(H).fill(false);
+  for (var y = 0; y < H; y++) {
+    var r0 = cols[0][y * 4], g0 = cols[0][y * 4 + 1], b0 = cols[0][y * 4 + 2];
+    var n = 0;
+    for (var ci = 0; ci < cols.length; ci++) {
+      var d = cols[ci];
+      if (d[y * 4 + 3] < 128) continue;
+      if (Math.abs(d[y * 4] - r0) > 40 || Math.abs(d[y * 4 + 1] - g0) > 40 ||
+          Math.abs(d[y * 4 + 2] - b0) > 40) n++;
+    }
+    inked[y] = n >= 2;
+  }
+  var bands = [];
+  var start = -1;
+  for (var y2 = 0; y2 <= H; y2++) {
+    var on = y2 < H && inked[y2];
+    if (on && start < 0) start = y2;
+    if (!on && start >= 0) { if (y2 - start >= 4) bands.push({ top: start, bottom: y2 }); start = -1; }
+  }
+  if (bands.length < 2) return null;
+  var heights = bands.map(function (b) { return b.bottom - b.top; }).sort(function (a, b) { return a - b; });
+  var typical = heights[Math.floor(heights.length / 2)];
+  var gaps = [];
+  for (var k = 1; k < bands.length; k++) {
+    var g = bands[k].top - bands[k - 1].top;
+    if (g >= typical * 0.9 && g <= typical * 2.5) gaps.push(g);
+  }
+  gaps.sort(function (a, b) { return a - b; });
+  if (!gaps.length) return null;
+  var pitch = gaps[Math.floor(gaps.length / 2)];
+  var topInCanvas = -rect.top * scale;
+  // 相位必须相对第一条墨迹带算，不能假设 canvas 的 y=0 就是行网格起点
+  // （正文通常有顶部留白，第一条墨迹带不在 0）。
+  var firstBand = bands[0].top;
+  var phase = (((topInCanvas - firstBand) % pitch) + pitch) % pitch;
+  return {
+    pitch: pitch / scale,
+    typical: typical / scale,
+    topInCanvas: topInCanvas / scale,
+    phase: phase / scale,
+    bands: bands.length,
+    canvasW: W,
+    canvasH: H
+  };
+})()
+`
+
+interface CanvasLine {
+  pitch: number
+  typical: number
+  topInCanvas: number
+  phase: number
+  bands: number
+  canvasW: number
+  canvasH: number
+}
+
+/** 量微信读书 canvas 正文的行网格；非 canvas 页面返回 null。 */
+async function measureCanvasLines(el: WebviewElement): Promise<CanvasLine | null> {
+  try {
+    return (await el.executeJavaScript(CANVAS_LINE_SCRIPT)) as CanvasLine | null
+  } catch {
+    return null
+  }
+}
+
 /** 读页面状态；delta 非空时先滚动再读。 */
-async function measureLine(
-  el: WebviewElement,
-  delta: number | null,
-  _fit = false
-): Promise<LineInfo | null> {
+async function measureLine(el: WebviewElement, delta: number | null): Promise<LineInfo | null> {
   try {
     const code = DOM_LINE_SCRIPT.replace('__DELTA__', delta === null ? 'null' : delta.toFixed(2))
     const out = (await el.executeJavaScript(code)) as LineInfo | null
@@ -1082,6 +1175,29 @@ async function measureLine(
   } catch (err) {
     noteLineSnap(`measure=err ${err instanceof Error ? err.message : String(err)}`)
     return null
+  }
+}
+
+/**
+ * 一行模式：把网页实测行距换算成窗口高度（DIP）回报主进程。
+ * 主进程看不到网页排版、写死高度会在不同缩放/字体下裁字，所以量一次真实行距。
+ * CSS px → DIP 乘页面缩放：setZoomFactor(z) 下 1 CSS px 渲染为 z 个 DIP。
+ */
+async function fitOneLineWindow(): Promise<void> {
+  if (!settings.lineSnap) return
+  const el = webview.value
+  if (!el || typeof el.executeJavaScript !== 'function') return
+  try {
+    const info = await measureLine(el, null)
+    const pitch = info?.linePitch || info?.lineHeight || 0
+    if (!Number.isFinite(pitch) || pitch < 6 || pitch > 400) return
+    const height = Math.ceil(pitch * Math.max(0.1, settings.webZoom)) + 2
+    window.api.debugLog(
+      `[one-line] pitch=${pitch.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
+    )
+    await window.api.oneLineFit(height)
+  } catch {
+    /* 页面尚未就绪时忽略，dom-ready 会重试 */
   }
 }
 
@@ -1104,7 +1220,7 @@ async function measureLineByPixels(
   viewportCss: number,
   overlayTop = 0,
   overlayBottom = 0,
-  _cssPitch = 0
+  cssPitch = 0
 ): Promise<PixelLine | null> {
   if (!Number.isFinite(viewportCss) || viewportCss <= 0) return null
   let image: { getSize(): { width: number; height: number }; toDataURL(): string }
@@ -1207,7 +1323,6 @@ async function measureLineByPixels(
     : allHeights[Math.floor(allHeights.length / 2)]
   if (typical < 6) return null
   const cssPerPx = viewportCss / scaleH
-  // 行距用相邻文字块顶边间距（墨迹高度不是行距）
   const tops = bands
     .filter((b) => {
       const bh = b.bottom - b.top
@@ -1222,74 +1337,56 @@ async function measureLineByPixels(
   const gaps: number[] = []
   for (let i = 1; i < tops.length; i++) gaps.push(tops[i] - tops[i - 1])
   gaps.sort((a, b) => a - b)
-  const pitchPx = gaps.length ? gaps[Math.floor(gaps.length / 2)] : typical
+  const gapPx = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0
+
+  // 行距必须来自 DOM 实测的 CSS line-height（微信读书约 31.5）。
+  // 旧版在只有一个文字带时拿「墨迹高度」当行距，导致「被切一半的字」
+  // 反推出的切口永远是 0 → 腰斩的文字被当成已对齐，这正是截图里的现象。
+  const rawPitch =
+    cssPitch > 0 ? cssPitch * pxPerCss : gapPx > 0 ? gapPx : typical / 0.82
+  const pitchPx = Math.min(Math.max(rawPitch, typical * 1.05), h)
   const linePitch = Math.min(pitchPx * cssPerPx, AUTO_SCROLL_MAX_LINE)
+  // 中文字形墨迹高度约为行距的 0.8；用它判断贴顶的带是不是残片
+  const expectedInk = Math.max(Math.min(typical, pitchPx * 0.9), pitchPx * 0.8)
+
   const top = bands[0]
   const topHeight = top.bottom - top.top
   const lineOf = (px: number): number =>
     Math.min((px > typical * 1.6 ? typical : px) * cssPerPx, AUTO_SCROLL_MAX_LINE)
-  if (top.top > safeTop + 1) {
-    // 顶部有留白，把第一块贴到顶部
-    return {
-      delta: (top.top - safeTop) * cssPerPx,
-      lineHeight: lineOf(topHeight),
-      linePitch,
-      bands: bands.length,
-      topPx: top.top,
-      imgHeight: h
+  const result = (deltaImg: number, topPx: number): PixelLine => ({
+    delta: Math.max(-viewportCss * 2, Math.min(deltaImg * cssPerPx, viewportCss * 2)),
+    lineHeight: lineOf(topHeight),
+    linePitch,
+    bands: bands.length,
+    topPx,
+    imgHeight: h
+  })
+
+  // ① 有完整可见的文字带：整行已经在视口里，直接把它的顶边贴到视口顶部。
+  //    视口高度 ≈ 1 行 + 余量，容得下一整行，不需要（也不能）再按相位推半行。
+  const fullBands = bands.filter(
+    (b) =>
+      b.bottom - b.top >= expectedInk * 0.6 && b.bottom <= safeBottom - 1
+  )
+  if (fullBands.length) {
+    const first = fullBands[0]
+    // 带顶已经在视口顶部附近（行内 leading 的范围内）就算贴齐
+    if (first.top <= safeTop + Math.max(3, pitchPx * 0.12)) return result(0, first.top)
+    // 否则往下滚，把这条完整带推到视口顶部；位移不超过一行
+    return result(Math.min(first.top - safeTop, pitchPx), first.top)
+  }
+
+  // ② 顶带贴着视口上沿：只露出下半截时墨迹高度明显小于预期，
+  //    向上回滚「被切掉的部分」才能露出完整一行。
+  if (top.top <= safeTop + 1) {
+    if (topHeight < expectedInk * 0.85) {
+      return result(-(expectedInk - topHeight), top.top)
     }
+    return result(0, top.top)
   }
-  // 顶块贴着顶边：用第二块顶边反推上一行被切掉多少
-  let cutPx = Number.NaN
-  if (bands.length >= 2) {
-    const d1 = bands[1].top - safeTop
-    if (Math.abs(d1 - pitchPx) <= pitchPx * 0.25) cutPx = pitchPx - d1
-  }
-  if (Number.isFinite(cutPx) && cutPx <= 1.5) {
-    return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
-  }
-  if (Number.isFinite(cutPx) && cutPx < pitchPx * 0.5) {
-    // 切掉不到一半：往回滚一点把这一行露全
-    return {
-      delta: -cutPx * cssPerPx,
-      lineHeight: lineOf(topHeight),
-      linePitch,
-      bands: bands.length,
-      topPx: top.top,
-      imgHeight: h
-    }
-  }
-  if (topHeight < typical * 0.65 || (Number.isFinite(cutPx) && cutPx >= pitchPx * 0.5)) {
-    // 顶行被切掉一半以上：把下一整行贴到顶部
-    const next = bands.find(
-      (b) =>
-        b.top > safeTop + 1 &&
-        b.bottom < safeBottom - 1 &&
-        b.bottom - b.top >= typical * 0.65
-    )
-    if (next) {
-      return {
-        delta: (next.top - safeTop) * cssPerPx,
-        lineHeight: lineOf(typical),
-        linePitch,
-        bands: bands.length,
-        topPx: next.top,
-        imgHeight: h
-      }
-    }
-    if (Number.isFinite(cutPx)) {
-      return {
-        delta: -cutPx * cssPerPx,
-        lineHeight: lineOf(topHeight),
-        linePitch,
-        bands: bands.length,
-        topPx: top.top,
-        imgHeight: h
-      }
-    }
-    return null
-  }
-  return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
+
+  // ③ 顶部有留白但带子不完整（下半被视口裁掉）：向下滚把它推到顶部
+  return result(Math.min(top.top - safeTop, pitchPx), top.top)
 }
 
 /** 顶行是否已经贴齐。顶行只剩 ≤2px 残影时也认作对齐，避免字形框略高于行距时一直往上追。 */
@@ -1315,6 +1412,7 @@ async function runLineSnap(): Promise<void> {
   try {
     const state = await measureLine(el, null)
     if (!state) return
+    if (state.cssPitch >= 8 && state.cssPitch <= 200) lastKnownPitch = state.cssPitch
     if (window.innerHeight > LINE_SNAP_MAX_HEIGHT) return
     // 用户正在滚：记下位置，等停稳（DOM / 截屏两条路共用）
     if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5) {
@@ -1323,13 +1421,48 @@ async function runLineSnap(): Promise<void> {
       return
     }
     lineSnapLastScrollY = state.scrollY
-    // DOM 没找到可见文字行：微信读书部分章节/模式把正文画到 canvas，
-    // DOM 文字层是 display:none 的渲染源（getClientRects 全空）。退回截屏找行。
+    // DOM 没找到可见文字行：微信读书 canvas 模式下正文画在 canvas 上，
+    // DOM 文字层 display:none（getClientRects 全空）。
     if (!state.found || !Number.isFinite(state.lineTop)) {
       const now = Date.now()
       if (now - lineSnapPixelAt < 600) return
       lineSnapPixelAt = now
-      const px = await measureLineByPixels(el, state.viewport, 0, 0)
+
+      // 首选：直接读微信读书正文 canvas 的像素，量出真实行距和当前相位。
+      // canvas 是完整章节画布，不受"视口只有一行"限制，精度远高于截屏兜底。
+      const cv = await measureCanvasLines(el)
+      if (cv && cv.pitch >= 8 && cv.pitch <= 200 && cv.bands >= 2) {
+        lastKnownPitch = cv.pitch
+        // 相位 = 视口顶部落在当前行内已经走过多少。要让下一行的行顶贴到视口顶，
+        // 需向下滚 (pitch - phase)；若相位很小则当前行基本贴顶，不动。
+        let cvDelta = cv.pitch - cv.phase
+        if (cv.phase < 2 || cv.pitch - cv.phase < 2) cvDelta = 0
+        if (Math.abs(cvDelta) < 2) {
+          lineSnapSettledY = state.scrollY
+          noteLineSnap(
+            `settled-cv y=${state.scrollY.toFixed(1)} vh=${state.viewport} pitch=${cv.pitch.toFixed(1)} phase=${cv.phase.toFixed(1)} bands=${cv.bands}`,
+            true
+          )
+          return
+        }
+        if (state.scrollY === lineSnapSettledY) return
+        const applied = await measureLine(el, cvDelta)
+        const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
+        if (applied && moved) {
+          lineSnapLastScrollY = applied.scrollY
+          lineSnapSettledY = Number.NaN
+        } else {
+          lineSnapSettledY = state.scrollY
+        }
+        noteLineSnap(
+          `snap-cv y=${state.scrollY.toFixed(1)} d=${cvDelta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} pitch=${cv.pitch.toFixed(1)} phase=${cv.phase.toFixed(1)} bands=${cv.bands}`,
+          true
+        )
+        return
+      }
+
+      // 兜底：canvas 也量不到时用截屏分析（真实行距来自 lastKnownPitch）
+      const px = await measureLineByPixels(el, state.viewport, 0, 0, lastKnownPitch)
       if (!px) {
         noteLineSnap(
           `no line y=${state.scrollY.toFixed(1)} vh=${state.viewport} roots=${state.roots ?? 0} scanned=${state.scanned ?? 0} rects=${state.rects ?? 0} canvas=${state.canvas || '-'} rej=${state.rej || '-'} first=${state.first || '-'} scroller=${state.scroller || '?'}`
@@ -1339,7 +1472,8 @@ async function runLineSnap(): Promise<void> {
       if (Math.abs(px.delta) < 0.75) {
         lineSnapSettledY = state.scrollY
         noteLineSnap(
-          `settled-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands}`
+          `settled-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands}`,
+          true
         )
         return
       }
@@ -1452,11 +1586,12 @@ async function refreshAutoScrollSpeed(): Promise<void> {
       autoScrollLineHeight = domPitch
       source = 'dom'
     } else {
+      // DOM 路径不返回遮挡补偿（overlayTop/overlayBottom），按完整视口找行
       const px = await measureLineByPixels(
         el,
         dom?.viewport || window.innerHeight || 600,
-        dom?.overlayTop || 0,
-        dom?.overlayBottom || 0,
+        0,
+        0,
         dom?.cssPitch || 0
       )
       const pxPitch = px?.linePitch || px?.lineHeight || 0
@@ -1526,12 +1661,7 @@ function onUaChange(event: Event): void {
   updateSettings({ userAgent: value })
 }
 
-function onTextOnlyModeChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
-  updateSettings({ textOnlyMode: value === 'textOnly' ? 'textOnly' : 'removeBg' })
-}
-
-/** 工具条上的纯文字开关。 */
+/** 工具条上的去背景开关。 */
 function toggleTextOnly(): void {
   updateSettings({ textOnly: !settings.textOnly })
 }
@@ -1681,13 +1811,11 @@ function onCommand(command: WindowCommand): void {
   } else if (command === 'focus-web') {
     focusWebContent()
   } else if (command === 'one-line-on') {
-    // 专注模式：收起工具条把整窗留给网页；窗口高度不变（混合 DPI 双屏下
-    // Windows 对无边框窗口有硬下限，压不成一行），只让贴顶吸附生效
-    oneLineModeActive = true
+    // 一行模式：收起工具条把整窗留给网页，并按真实行距把窗口压到一行高
     setToolbarVisible(false)
+    void fitOneLineWindow()
   } else if (command === 'one-line-off') {
     // 退出专注模式：恢复工具条
-    oneLineModeActive = false
     setToolbarVisible(true)
   }
 }
@@ -1712,7 +1840,7 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-/** 把纯文字模式的样式与画布覆盖层同步到网页；关闭时两条脚本各自清理还原。 */
+/** 把去背景的样式与画布覆盖层同步到网页；关闭时两条脚本各自清理还原。 */
 async function syncTextOnly(): Promise<void> {
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
@@ -1721,7 +1849,6 @@ async function syncTextOnly(): Promise<void> {
   const payload = JSON.stringify({
     enabled,
     cmd: enabled ? 'apply' : 'stop',
-    mode: settings.textOnlyMode,
     colorRgb: [r, g, b],
     // textOnlyOpacity 是 0~100 刻度：先按 100 钳制再换算成 0~1。
     // 之前误写成 Math.min(1, ...)，任何 ≥1 的值都被钳成 1 再 /100，
@@ -1755,6 +1882,14 @@ function hideWebScrollbar(): void {
   })
 }
 
+/** dom-ready 里注册的延时任务，组件卸载时统一清掉，避免销毁后仍操作 webview */
+const domReadyTimers: number[] = []
+
+function clearDomReadyTimers(): void {
+  for (const timer of domReadyTimers) window.clearTimeout(timer)
+  domReadyTimers.length = 0
+}
+
 function onDomReady(): void {
   applyZoom()
   syncTextOnly()
@@ -1763,12 +1898,19 @@ function onDomReady(): void {
   resetLineSnapState()
   scheduleLineSnap(250)
   // 网页字体/图片加载完排版还会变，1.5 秒后再校准一次
-  window.setTimeout(() => scheduleLineSnap(0), 1500)
+  domReadyTimers.push(window.setTimeout(() => scheduleLineSnap(0), 1500))
+  // 重启/切网页时主进程的 one-line-on 命令可能早于这里的监听器注册，
+  // dom-ready 是页面可测的可靠时机，补一次压窗
+  if (settings.lineSnap) {
+    domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 400))
+  }
   // 站内跳转后旧脚本随页面消失，重新注入并按当前设置启动
   if (settings.autoScroll && !autoScrollPaused) void startAutoScroll()
-  window.setTimeout(() => {
-    if (settings.autoScroll && !autoScrollPaused) void refreshAutoScrollSpeed()
-  }, 1500)
+  domReadyTimers.push(
+    window.setTimeout(() => {
+      if (settings.autoScroll && !autoScrollPaused) void refreshAutoScrollSpeed()
+    }, 1500)
+  )
 }
 
 let disposeCommand: (() => void) | null = null
@@ -1797,10 +1939,11 @@ watch(() => settings.webZoom, () => {
   applyZoom()
   resetLineSnapState()
   scheduleLineSnap(400)
+  if (settings.lineSnap) window.setTimeout(() => void fitOneLineWindow(), 350)
 })
 
 watch(
-  () => [settings.textOnly, settings.textOnlyMode, settings.textOnlyColor, settings.textOnlyOpacity] as const,
+  () => [settings.textOnly, settings.textOnlyColor, settings.textOnlyOpacity] as const,
   () => syncTextOnly()
 )
 
@@ -1812,6 +1955,8 @@ watch(
       resetLineSnapState()
       startLineSnapPolling()
       scheduleLineSnap(100)
+      // 兜底：命令通道丢消息时也能压窗（重复调用是幂等的）
+      window.setTimeout(() => void fitOneLineWindow(), 250)
     } else {
       stopLineSnapPolling()
     }
@@ -1848,13 +1993,14 @@ function onVisibilityChange(): void {
 }
 
 onMounted(() => {
-  // 用于确认运行的是哪一版贴顶逻辑（dev 单实例锁可能让旧进程继续提供服务）
-  window.api.debugLog('[linesnap] boot v12 (dom strict + pixel fallback, half-line aware)')
   disposeCommand = window.api.onCommand(onCommand)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   document.addEventListener('visibilitychange', onVisibilityChange)
-  if (settings.lineSnap) startLineSnapPolling()
+  if (settings.lineSnap) {
+    startLineSnapPolling()
+    window.setTimeout(() => void fitOneLineWindow(), 600)
+  }
   if (settings.autoScroll) {
     startAutoScrollPolling()
     void startAutoScroll()
@@ -1869,6 +2015,7 @@ onMounted(() => {
 onUnmounted(() => {
   disposeCommand?.()
   clearHandleHideTimer()
+  clearDomReadyTimers()
   stopLineSnapPolling()
   stopAutoScrollPolling()
   stopAutoScroll()
@@ -1882,8 +2029,7 @@ onUnmounted(() => {
   <div
     class="win"
     :style="{
-      background: settings.textOnly ? 'transparent' : 'var(--paper)',
-      '--theme-gradient': themeGradient
+      background: settings.textOnly ? 'transparent' : 'var(--paper)'
     }"
     @mouseenter="revealHandle"
     @mousemove="revealHandle"
@@ -1911,7 +2057,7 @@ onUnmounted(() => {
 
     <!-- 工具条占据自身空间，网页在下方完整显示（对齐参考实现的 bounds 让位思路） -->
     <Transition name="toolbar">
-      <div v-if="toolbarVisible" class="toolbar-stack" :class="{ 'theme-bg': settings.bgEnabled }">
+      <div v-if="toolbarVisible" class="toolbar-stack">
         <WindowChrome>
           <!-- 箭头作为标题栏的子元素（no-drag），点击不会被拖动区域吞掉 -->
           <template #leading>
@@ -1927,13 +2073,9 @@ onUnmounted(() => {
           <!-- 地址/前进后退栏已移除：只保留设置行，网址在设置窗口里配置 -->
           <div class="toolbar-row no-drag">
             <div class="toolbar-group">
-              <span class="toolbar-label">纯文字</span>
-              <button class="switch" :class="{ on: settings.textOnly }" type="button" role="switch" :aria-checked="settings.textOnly" title="开启后隐藏背景只显示文字" @click="toggleTextOnly" />
+              <span class="toolbar-label">去背景</span>
+              <button class="switch" :class="{ on: settings.textOnly }" type="button" role="switch" :aria-checked="settings.textOnly" title="开启后隐藏网页背景，保留图片等内容" @click="toggleTextOnly" />
               <template v-if="settings.textOnly">
-                <select title="纯文字模式的处理方式" :value="settings.textOnlyMode" @change="onTextOnlyModeChange">
-                  <option value="removeBg">去背景</option>
-                  <option value="textOnly">只留文字</option>
-                </select>
                 <input type="color" :value="settings.textOnlyColor" title="字色" aria-label="字色" @input="onTextOnlyColorInput" />
               </template>
               <span class="toolbar-divider" />

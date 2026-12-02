@@ -44,7 +44,6 @@ export const AUTH_IPC = {
   stateChanged: 'webpage-setting:auth-state-changed',
   serverStatus: 'webpage-setting:auth-server-status',
   serverControl: 'webpage-setting:auth-server-control',
-  openAccount: 'webpage-setting:auth-open-account',
   /** 登录/注册成功后：收起账号窗口，直接进入低显眼的网页浏览窗口 */
   openWeb: 'webpage-setting:auth-open-web',
   logout: 'webpage-setting:auth-logout'
