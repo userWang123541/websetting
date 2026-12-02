@@ -1032,8 +1032,6 @@ let lineSnapLastScrollY = Number.NaN
 let lineSnapSettledY = Number.NaN
 /** 截屏兜底的最小间隔：DOM 找不到行时不必每 400ms 截一次图 */
 let lineSnapPixelAt = 0
-let lineSnapNoteAt = 0
-let lineSnapNote = ''
 /** 最近一次 DOM 实测到的真实行距（CSS px）。canvas 模式下 DOM 找不到行，
  *  但 computedStyle 仍能拿到 line-height，这个值交给截屏兜底当标尺。 */
 let lastKnownPitch = 0
@@ -1048,119 +1046,6 @@ function resetLineSnapState(): void {
   lineFitDirty = true
 }
 
-function noteLineSnap(message: string, force = false): void {
-  const now = Date.now()
-  if (!force && message === lineSnapNote && now - lineSnapNoteAt < 10000) return
-  if (!force && now - lineSnapNoteAt < 800) return
-  lineSnapNoteAt = now
-  lineSnapNote = message
-  window.api.debugLog(`[linesnap] ${message}`)
-}
-
-/**
- * 微信读书 canvas 模式专用：直接读正文 canvas 的像素找文字行。
- * 普通 DOM 脚本在 canvas 模式下 getClientRects 全空（文字层 display:none），
- * 而截屏兜底只能看到一行的高度、算不出行距。canvas 是完整章节画布（几千 px 高），
- * 可以在上面量出真实行距与顶行切口，精度不受窗口高度影响。
- *
- * 返回 canvas 坐标系里的行网格：topInCanvas 是视口顶部落在 canvas 上的 y，
- * pitch 是行距，phase 是视口顶部相对行网格的相位。
- */
-const CANVAS_LINE_SCRIPT = `
-(function () {
-  var vh = window.innerHeight || 0;
-  if (!vh) return null;
-  var cs = document.querySelectorAll('canvas');
-  var best = null, bestH = 0;
-  for (var i = 0; i < cs.length; i++) {
-    var c = cs[i];
-    var r = c.getBoundingClientRect();
-    if (r.width < 150 || r.height < 200) continue;
-    if (r.bottom <= 0 || r.top >= vh) continue;
-    if (c.width < 150 || c.height < 200) continue;
-    if (c.height > bestH) { bestH = c.height; best = c; }
-  }
-  if (!best) return null;
-  var ctx;
-  try { ctx = best.getContext('2d'); } catch (e) { return null; }
-  if (!ctx) return null;
-  var W = best.width, H = best.height;
-  var rect = best.getBoundingClientRect();
-  var scale = rect.height > 0 ? H / rect.height : 1;
-  var xs = [0.12, 0.3, 0.5, 0.7, 0.86].map(function (f) {
-    return Math.max(0, Math.min(W - 1, Math.round(W * f)));
-  });
-  var cols = [];
-  for (var xi = 0; xi < xs.length; xi++) {
-    try { cols.push(ctx.getImageData(xs[xi], 0, 1, H).data); } catch (e) {}
-  }
-  if (!cols.length) return null;
-  var inked = new Array(H).fill(false);
-  for (var y = 0; y < H; y++) {
-    var r0 = cols[0][y * 4], g0 = cols[0][y * 4 + 1], b0 = cols[0][y * 4 + 2];
-    var n = 0;
-    for (var ci = 0; ci < cols.length; ci++) {
-      var d = cols[ci];
-      if (d[y * 4 + 3] < 128) continue;
-      if (Math.abs(d[y * 4] - r0) > 40 || Math.abs(d[y * 4 + 1] - g0) > 40 ||
-          Math.abs(d[y * 4 + 2] - b0) > 40) n++;
-    }
-    inked[y] = n >= 2;
-  }
-  var bands = [];
-  var start = -1;
-  for (var y2 = 0; y2 <= H; y2++) {
-    var on = y2 < H && inked[y2];
-    if (on && start < 0) start = y2;
-    if (!on && start >= 0) { if (y2 - start >= 4) bands.push({ top: start, bottom: y2 }); start = -1; }
-  }
-  if (bands.length < 2) return null;
-  var heights = bands.map(function (b) { return b.bottom - b.top; }).sort(function (a, b) { return a - b; });
-  var typical = heights[Math.floor(heights.length / 2)];
-  var gaps = [];
-  for (var k = 1; k < bands.length; k++) {
-    var g = bands[k].top - bands[k - 1].top;
-    if (g >= typical * 0.9 && g <= typical * 2.5) gaps.push(g);
-  }
-  gaps.sort(function (a, b) { return a - b; });
-  if (!gaps.length) return null;
-  var pitch = gaps[Math.floor(gaps.length / 2)];
-  var topInCanvas = -rect.top * scale;
-  // 相位必须相对第一条墨迹带算，不能假设 canvas 的 y=0 就是行网格起点
-  // （正文通常有顶部留白，第一条墨迹带不在 0）。
-  var firstBand = bands[0].top;
-  var phase = (((topInCanvas - firstBand) % pitch) + pitch) % pitch;
-  return {
-    pitch: pitch / scale,
-    typical: typical / scale,
-    topInCanvas: topInCanvas / scale,
-    phase: phase / scale,
-    bands: bands.length,
-    canvasW: W,
-    canvasH: H
-  };
-})()
-`
-
-interface CanvasLine {
-  pitch: number
-  typical: number
-  topInCanvas: number
-  phase: number
-  bands: number
-  canvasW: number
-  canvasH: number
-}
-
-/** 量微信读书 canvas 正文的行网格；非 canvas 页面返回 null。 */
-async function measureCanvasLines(el: WebviewElement): Promise<CanvasLine | null> {
-  try {
-    return (await el.executeJavaScript(CANVAS_LINE_SCRIPT)) as CanvasLine | null
-  } catch {
-    return null
-  }
-}
-
 /** 读页面状态；delta 非空时先滚动再读。 */
 async function measureLine(el: WebviewElement, delta: number | null): Promise<LineInfo | null> {
   try {
@@ -1173,7 +1058,7 @@ async function measureLine(el: WebviewElement, delta: number | null): Promise<Li
     }
     return out
   } catch (err) {
-    noteLineSnap(`measure=err ${err instanceof Error ? err.message : String(err)}`)
+
     return null
   }
 }
@@ -1428,53 +1313,15 @@ async function runLineSnap(): Promise<void> {
       if (now - lineSnapPixelAt < 600) return
       lineSnapPixelAt = now
 
-      // 首选：直接读微信读书正文 canvas 的像素，量出真实行距和当前相位。
-      // canvas 是完整章节画布，不受"视口只有一行"限制，精度远高于截屏兜底。
-      const cv = await measureCanvasLines(el)
-      if (cv && cv.pitch >= 8 && cv.pitch <= 200 && cv.bands >= 2) {
-        lastKnownPitch = cv.pitch
-        // 相位 = 视口顶部落在当前行内已经走过多少。要让下一行的行顶贴到视口顶，
-        // 需向下滚 (pitch - phase)；若相位很小则当前行基本贴顶，不动。
-        let cvDelta = cv.pitch - cv.phase
-        if (cv.phase < 2 || cv.pitch - cv.phase < 2) cvDelta = 0
-        if (Math.abs(cvDelta) < 2) {
-          lineSnapSettledY = state.scrollY
-          noteLineSnap(
-            `settled-cv y=${state.scrollY.toFixed(1)} vh=${state.viewport} pitch=${cv.pitch.toFixed(1)} phase=${cv.phase.toFixed(1)} bands=${cv.bands}`,
-            true
-          )
-          return
-        }
-        if (state.scrollY === lineSnapSettledY) return
-        const applied = await measureLine(el, cvDelta)
-        const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
-        if (applied && moved) {
-          lineSnapLastScrollY = applied.scrollY
-          lineSnapSettledY = Number.NaN
-        } else {
-          lineSnapSettledY = state.scrollY
-        }
-        noteLineSnap(
-          `snap-cv y=${state.scrollY.toFixed(1)} d=${cvDelta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} pitch=${cv.pitch.toFixed(1)} phase=${cv.phase.toFixed(1)} bands=${cv.bands}`,
-          true
-        )
-        return
-      }
-
-      // 兜底：canvas 也量不到时用截屏分析（真实行距来自 lastKnownPitch）
+      // 截屏分析：真实行距来自 lastKnownPitch
       const px = await measureLineByPixels(el, state.viewport, 0, 0, lastKnownPitch)
       if (!px) {
-        noteLineSnap(
-          `no line y=${state.scrollY.toFixed(1)} vh=${state.viewport} roots=${state.roots ?? 0} scanned=${state.scanned ?? 0} rects=${state.rects ?? 0} canvas=${state.canvas || '-'} rej=${state.rej || '-'} first=${state.first || '-'} scroller=${state.scroller || '?'}`
-        )
+
         return
       }
       if (Math.abs(px.delta) < 0.75) {
         lineSnapSettledY = state.scrollY
-        noteLineSnap(
-          `settled-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands}`,
-          true
-        )
+
         return
       }
       if (state.scrollY === lineSnapSettledY) return
@@ -1487,18 +1334,13 @@ async function runLineSnap(): Promise<void> {
       } else {
         lineSnapSettledY = state.scrollY
       }
-      noteLineSnap(
-        `snap-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} d=${delta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands} canvas=${state.canvas || '-'}`,
-        true
-      )
+
       return
     }
     // 已贴齐（顶行顶边距视口顶部 <1px）：锁定位置停手，不再重复滚
     if (isLineAligned(state)) {
       lineSnapSettledY = state.scrollY
-      noteLineSnap(
-        `settled y=${state.scrollY.toFixed(1)} top=${state.lineTop.toFixed(1)} line=${state.lineHeight.toFixed(1)} pitch=${state.linePitch.toFixed(1)} src=${state.source || '?'} say="${state.label || ''}"`
-      )
+
       return
     }
     // 位置没变且上次已贴齐：不用再动
@@ -1521,10 +1363,7 @@ async function runLineSnap(): Promise<void> {
       // 滚不动（已在文档顶端/被页面钳制）：接受当前位置，避免每 400ms 空滚一次。
       lineSnapSettledY = state.scrollY
     }
-    noteLineSnap(
-      `snap y=${state.scrollY.toFixed(1)} top=${state.lineTop.toFixed(1)} next=${state.nextTop.toFixed(1)} d=${delta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} top2=${applied?.found ? applied.lineTop.toFixed(1) : 'none'} line=${state.lineHeight.toFixed(1)} pitch=${state.linePitch.toFixed(1)} roots=${state.roots ?? 0} scanned=${state.scanned ?? 0} rects=${state.rects ?? 0} src=${state.source || '?'} say="${state.label || ''}"`,
-      true
-    )
+
   } finally {
     lineSnapBusy = false
   }
@@ -2113,7 +1952,7 @@ onUnmounted(() => {
     <div class="win-body">
       <webview
         ref="webview"
-        
+
         class="reading-webview"
         :src="initialSrc"
         :useragent="userAgent"
