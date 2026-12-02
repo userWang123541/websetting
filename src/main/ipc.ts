@@ -77,19 +77,23 @@ export function registerIpc(): void {
   // 不设最小宽高（用户要求），仅防御非正数导致窗口消失。
   ipcMain.handle(IPC.windowResizeBy, (event, edge: string, dx: number, dy: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || win.isDestroyed()) return
+    if (!win || win.isDestroyed()) return null
     const safe = (value: number): number => (Number.isFinite(value) ? Math.round(value) : 0)
     const sx = safe(dx)
     const sy = safe(dy)
     const b = win.getBounds()
     const width = b.width + (edge.includes('e') ? sx : edge.includes('w') ? -sx : 0)
     const height = b.height + (edge.includes('s') ? sy : edge.includes('n') ? -sy : 0)
-    if (width < 1 || height < 1) return
+    if (width < 1 || height < 1) return null
     const x = edge.includes('w') ? b.x + sx : b.x
     const y = edge.includes('n') ? b.y + sy : b.y
     withHookSuspended(() => {
       win.setBounds({ x, y, width, height })
     })
+    // 返回实际高度：混合 DPI 双屏下 Windows 可能钳制 setBounds（实测副屏
+    // 100% 时窗口被钉在 71px），渲染层据此判断"调不动"并改用滚动对齐，
+    // 否则会一直以为调成功、反复凑整行，底部永远露半行。
+    return win.getBounds().height
   })
   // 增量移动：每次基于当前 bounds 偏移，无需维护拖动状态或定时器
   ipcMain.handle(IPC.windowMoveBy, (event, dx: number, dy: number) => {

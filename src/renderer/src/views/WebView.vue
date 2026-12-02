@@ -40,31 +40,75 @@ const WEB_HIDE_SCROLLBAR = `
 })()
 `
 
-// 微信读书专用：小条贴顶模式下把网页自带的顶栏/底栏/蒙层直接藏掉。
-// 这些 UI 会盖住正文，又会被像素找行误判成文字行；用构造式样式表注入，
-// 不受站点 CSP 影响。只在 weread.qq.com 生效。
+// 微信读书专用：专注吸附模式下把网页自带的顶栏/底栏/蒙层直接藏掉。
+// 这些 UI 会盖住正文，又会被像素找行误判成文字行；单靠 adoptedStyleSheets
+// 实测会被站点动态样式盖掉（底栏 readerBottomBar 又活过来，吃掉 48px 可用区），
+// 所以再加 inline display:none + MutationObserver + 定时器三重压制。
+// 只在 weread.qq.com 生效。
 const HIDE_WEREAD_UI_SCRIPT = `
 (function (enabled) {
   if (!/weread\\.qq\\.com/i.test(String(location.hostname || ''))) return 0;
   var key = '__webpage_setting_hide_weread_ui';
-  var sheet = window[key];
+  var sel = '.readerTopBar,.readerBottomBar,.readerBottomBar_content,.readerControls,' +
+    '.wr_mask,.wr_dialog,.wr_dialog_mask,.wr_dialog_container,' +
+    '.readerMemberCardTipsNew,.readerCatalog,' +
+    '.wr_btn,[class*="rbb_"],.wr_float,.wr_toast,.wr_toast_container,' +
+    '.os-scrollbar,.os-scrollbar-track,.os-scrollbar-thumb';
+  var G = window[key];
   if (!enabled) {
-    if (sheet && document.adoptedStyleSheets) {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
+    if (G) {
+      if (G.observer) { try { G.observer.disconnect(); } catch (e) {} }
+      if (G.timer) clearInterval(G.timer);
+      if (G.sheet && document.adoptedStyleSheets) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== G.sheet; });
+      }
+      if (G.replaceSync && document.adoptedStyleSheets) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== G; });
+      }
+      (G.hidden || []).forEach(function (el) {
+        try {
+          if (el.__wsHidePrev) el.style.setProperty('display', el.__wsHidePrev, 'important');
+          else el.style.removeProperty('display');
+          delete el.__wsHidePrev;
+        } catch (e) {}
+      });
     }
     window[key] = null;
     return 1;
   }
-  if (!sheet) {
-    try { sheet = new CSSStyleSheet(); } catch (e) { return 0; }
-    window[key] = sheet;
-    document.adoptedStyleSheets = (document.adoptedStyleSheets || []).concat([sheet]);
+  function forceHide() {
+    var all;
+    try { all = document.querySelectorAll(sel); } catch (e) { return; }
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      try {
+        if (el.__wsHidePrev === undefined) el.__wsHidePrev = el.style.getPropertyValue('display');
+        el.style.setProperty('display', 'none', 'important');
+        if (G.hidden.indexOf(el) < 0) G.hidden.push(el);
+      } catch (e) {}
+    }
   }
-  sheet.replaceSync(
-    '.readerTopBar,.readerBottomBar,.readerBottomBar_content,.readerControls,' +
-    '.wr_mask,.wr_dialog,.wr_dialog_mask,.wr_dialog_container,' +
-    '.readerMemberCardTipsNew,.readerCatalog{display:none!important}'
-  );
+  if (!G || !G.hidden) {
+    // 旧版把 window[key] 直接存成 CSSStyleSheet；升级后结构不同，先摘掉旧表再重建。
+    var oldSheet = G && G.replaceSync ? G : (G && G.sheet);
+    if (oldSheet && document.adoptedStyleSheets) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) { return s !== oldSheet; });
+    }
+    G = window[key] = { sheet: null, hidden: [], observer: null, timer: 0 };
+    try {
+      G.sheet = new CSSStyleSheet();
+      G.sheet.replaceSync(sel + '{display:none!important}');
+      document.adoptedStyleSheets = (document.adoptedStyleSheets || []).concat([G.sheet]);
+    } catch (e) {}
+  }
+  forceHide();
+  if (!G.observer && window.MutationObserver) {
+    try {
+      G.observer = new MutationObserver(function () { forceHide(); });
+      G.observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  if (!G.timer) G.timer = setInterval(forceHide, 500);
   return 1;
 })(__ENABLED__)
 `
@@ -468,13 +512,18 @@ function onHandlePointerLeave(): void {
 }
 
 /** 纯点击切换，不依赖鼠标悬停。 */
-function toggleToolbar(): void {
-  toolbarVisible.value = !toolbarVisible.value
-  if (toolbarVisible.value) clearHandleHideTimer()
+function setToolbarVisible(visible: boolean): void {
+  if (toolbarVisible.value === visible) return
+  toolbarVisible.value = visible
+  if (visible) clearHandleHideTimer()
   else beginCollapsedHandle()
   // 工具条展开/收起会改变网页可视高度，停稳后重新按行边界凑整行
   lineFitDirty = true
   scheduleLineSnap(450)
+}
+
+function toggleToolbar(): void {
+  setToolbarVisible(!toolbarVisible.value)
 }
 
 watch(autoHide, (value) => {
@@ -626,476 +675,410 @@ function onZoomInput(event: Event): void {
 }
 
 /**
- * 小条模式文字贴顶：在网页真实滚动容器里找最靠上的正文行，把它的顶边贴到
- * 正文可用区顶部（避开网页自带顶栏/底栏）。delta 为 null 时只测量；
- * 传入数字时先滚真实容器再测量。fit 为 true 时顺带收集视口附近所有行的位置。
+ * 文字贴顶（2026-12-02 重写 v11）。
  *
- * 返回值里 lineHeight 是文字矩形高度（字体内容盒），linePitch 才是真实行距
- * （相邻行顶边间距 / CSS line-height）。凑整行、算自动播放速度都必须用 linePitch。
- *
- * 根本原则：不靠 CSS position 猜"固定元素"，也不默认滚 window —— 微信读书
- * 这类站点是 full-screen fixed 布局 + 内部滚动容器，旧逻辑会把全部正文过滤掉。
+ * 微信读书正文有真实 DOM 文字节点，getClientRects() 能精确到行，不需要截屏猜像素。
+ * 关键点：
+ * - 扫描所有与视口相交的 .readerChapterContent（预渲染会存在多个容器，
+ *   querySelector 只取第一个容易命中加载中/隐藏容器），失败回退 .readerContent/body。
+ * - 顶行被切掉一半时 rect.top 是负数，这是有效结果：lineTop<0 表示要往回滚露出整行，
+ *   不能再当成“没找到行”。
+ * - 排除 fixed/sticky 悬浮 UI 与已知微信读书工具栏，避免把顶栏文字当正文。
+ * - 滚动前把 scroll-behavior 设为 auto，保证滚完立刻测到新位置。
  */
-const LINE_SCRIPT = `
-(function (cmd) {
-  var delta = cmd.delta;
-  // fit=true：顺带收集视口附近所有行的位置，供窗口自适应按真实行边界凑整行。
-  // 收集要扫节点，只在真正需要重新自适应时才开，按住方向键连滚时不做。
-  var wantLines = !!cmd.fit;
-  var vh = window.innerHeight;
-  var vw = window.innerWidth;
-  if (!vh || !vw) return null;
+
+const LINE_SNAP_POLL_MS = 400
+const LINE_SNAP_MAX_HEIGHT = 160
+
+interface LineInfo {
+  viewport: number
+  scrollY: number
+  found: boolean
+  lineTop: number
+  nextTop: number
+  lineHeight: number
+  linePitch: number
+  cssPitch: number
+  scroller?: string
+  source?: string
+  label?: string
+  scanned?: number
+  roots?: number
+  rects?: number
+  canvas?: string
+  rej?: string
+  first?: string
+  debug?: string
+}
+
+/**
+ * 只读页面状态 + 找最靠上的可见正文行。
+ * delta 非空时先滚动再测量。lineTop 是顶行顶边相对视口顶部的位置，负数表示顶行被切了一半。
+ */
+const DOM_LINE_SCRIPT = `
+(function (delta) {
+  var vh = window.innerHeight || 0;
+  var vw = window.innerWidth || 0;
+  if (!vh) return null;
+
+  // 关掉 CSS 平滑滚动：scrollTop / scrollTo 必须立即生效，否则滚完马上测量读到的是旧位置。
+  try {
+    if (document.documentElement) document.documentElement.style.scrollBehavior = 'auto';
+    if (document.body) document.body.style.scrollBehavior = 'auto';
+  } catch (e) {}
 
   var G = window.__webpageSettingSnap;
-  if (!G) G = window.__webpageSettingSnap = { scroller: null };
+  if (!G) G = window.__webpageSettingSnap = {};
 
-  // 微信读书写死规则：这些类名都是网页自己的悬浮 UI，不是正文。
-  // 站点改版时只需维护这里，不再靠 position 猜。wr_toast 是全屏 fixed 的吐司容器
-  // （高度盖满视口，不会被"小且贴边"规则识别），吐司文案曾混进正文行测量。
-  var isWeread = /weread\\.qq\\.com/i.test(String(location.hostname || ''));
-  var WEREAD_UI = /(readerBottomBar|readerTopBar|readerToolbar|readerHeader|readerMenu|readerPanel|wr_top|wr_bar|wr_float|wr_dialog|wr_btn|wr_toast|rbb_|goApp|downloadGuide|appDownload|bottomBar|topBar|toolbar|popup|modal|mask)/i;
-  function knownWereadUi(el) {
-    if (!isWeread || !el || el.nodeType !== 1) return false;
-    return WEREAD_UI.test(String(el.className || ''));
-  }
-
-  // 与自动播放共用同一套判据：视口内可滚动区域最大的容器才是真正的阅读区。
+  // 真滚动容器：微信读书正文是 body/html 滚动；个别布局用内部容器。
   function findScroller() {
+    var se = document.scrollingElement || document.documentElement;
+    if (se && se.scrollHeight - se.clientHeight > 20) return se;
     var best = null, bestArea = 0;
-    var all = document.querySelectorAll('body *');
-    for (var i = 0; i < all.length && i < 1500; i++) {
+    var all = document.querySelectorAll('div,main,section,article');
+    for (var i = 0; i < all.length && i < 2000; i++) {
       var el = all[i];
-      var st = window.getComputedStyle(el);
+      var st;
+      try { st = window.getComputedStyle(el); } catch (e) { continue; }
       if (st.overflowY !== 'auto' && st.overflowY !== 'scroll') continue;
       var max = el.scrollHeight - el.clientHeight;
-      if (max < 30 || el.clientHeight < 60) continue;
+      if (max < 30 || el.clientHeight < 30) continue;
       var r = el.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > vh) continue;
+      if (r.bottom <= 0 || r.top >= vh) continue;
       var area = max * Math.min(el.clientHeight, vh);
       if (area > bestArea) { best = el; bestArea = area; }
     }
-    return best || document.scrollingElement || document.documentElement;
-  }
-  if (
-    !G.scroller ||
-    !G.scroller.isConnected ||
-    G.scroller.scrollHeight - G.scroller.clientHeight < 1
-  ) {
-    G.scroller = findScroller();
+    return best || se || document.body || document.documentElement;
   }
   var scroller = G.scroller;
+  if (!scroller || !scroller.isConnected || scroller.scrollHeight - scroller.clientHeight < 1) {
+    scroller = G.scroller = findScroller();
+  }
+  function isDocScroller(el) {
+    return el === document.scrollingElement || el === document.documentElement || el === document.body;
+  }
+  function readY() {
+    if (isDocScroller(scroller)) {
+      var wy = window.scrollY;
+      if (typeof wy === 'number' && isFinite(wy)) return wy;
+    }
+    return scroller.scrollTop || 0;
+  }
+  function scrollToY(top) {
+    top = Math.max(0, top);
+    if (isDocScroller(scroller)) {
+      try { window.scrollTo({ top: top, left: window.scrollX || 0, behavior: 'instant' }); }
+      catch (e) { window.scrollTo(window.scrollX || 0, top); }
+    } else {
+      scroller.scrollTop = top;
+    }
+  }
 
-  function inScrollerTree(el) {
-    for (var e = el; e; e = e.parentElement) if (e === scroller) return true;
-    return false;
+  var y = readY();
+  if (delta !== null && Math.abs(delta) > 0.5) {
+    scrollToY(y + delta);
+    y = readY();
   }
-  function isScrollerAncestor(el) {
-    for (var e = scroller; e; e = e.parentElement) if (e === el) return true;
-    return false;
-  }
-  // 浮在滚动内容之上的固定 UI（顶栏、「去 App 阅读」引导条等）：它不随滚动移动，
-  // 拿它当正文行会永远对不齐。判据不能像旧版那样「见到 fixed 就过滤」——微信读书
-  // 是 full-screen fixed 布局，正文容器本身可能就是 fixed。只排除既不是滚动容器、
-  // 也不在「滚动容器→根」祖先链上的 fixed/sticky 元素；这条链上的（含全屏阅读容器）保留。
-  function isFloatingUi(node) {
+
+  var isWeread = /weread\\.qq\\.com/i.test(String(location.hostname || ''));
+  var WEREAD_UI = /(readerTopBar|readerBottomBar|readerToolbar|readerHeader|readerMenu|readerPanel|readerControls|readerCatalog|readerMemberCardTips|readerFooter|wr_top|wr_bar|wr_float|wr_dialog|wr_btn|wr_toast|wr_mask|rbb_|goApp|downloadGuide|appDownload|os-scrollbar)/i;
+  function classOf(el) { return String((el && el.className) || ''); }
+
+  // 微信读书悬浮 UI：类名写死优先；其次只把「小且贴边」的 fixed/sticky 当 UI。
+  // 不能见 fixed 就排除——正文本身可能就在全屏 fixed 容器里。
+  function isUiNode(node) {
+    if (!isWeread) return false;
     var el = node && (node.nodeType === 1 ? node : node.parentElement);
-    for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
-      // 微信读书写死规则优先：固定类名即视为悬浮 UI，不看 position。
-      if (e !== scroller && !isScrollerAncestor(e) && knownWereadUi(e)) return true;
-      if (e === scroller) break;
+    for (var e = el, depth = 0; e && e.nodeType === 1 && depth < 12; e = e.parentElement, depth++) {
+      if (WEREAD_UI.test(classOf(e))) return true;
       var st;
       try { st = window.getComputedStyle(e); } catch (err) { break; }
       if (st.position === 'fixed' || st.position === 'sticky') {
-        // 关键：微信读书正文就在 full-screen fixed 阅读容器里。不能见到 fixed
-        // 就把整棵正文都判成悬浮 UI。只有「小且贴边」的 fixed 才是悬浮条/底栏。
         var r = e.getBoundingClientRect();
-        var small = r.height <= vh * 0.5 && r.width <= vw * 0.95;
+        var small = r.height <= vh * 0.6 && r.width <= vw * 0.98;
         var edge = r.top <= 2 || r.bottom >= vh - 2;
         if (small && edge) return true;
-        // 全屏 fixed 布局容器：继续往上走，不把它当悬浮层。
-        continue;
       }
     }
     return false;
   }
 
-  // 网页自带顶栏/底栏：用视口边缘命中判断，不看 position；滚动容器自身及其
-  // 祖先（常见的全屏 fixed 布局）一律不算遮挡，否则正文会被当成遮阳区。
-  function edgeOverlays() {
-    // 固定顶栏/底栏不会频繁变，缓存 1 秒；按住方向键时省掉每轮十几次命中检测。
-    if (G.overlay && G.overlayVh === vh && Date.now() - (G.overlayAt || 0) < 1000) {
-      return G.overlay;
-    }
-    var top = 0, bottom = 0;
-    var hits = [];
-    var xs = [0.2, 0.5, 0.8];
-    var ys = [1, 3, 6];
-    function check(x, y, isTop) {
-      var stack = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
-      for (var i = 0; i < stack.length; i++) {
-        var el = stack[i];
-        if (!el || el.nodeType !== 1) continue;
-        if (el === document.body || el === document.documentElement) continue;
-        // 不能把「滚动容器内的所有元素」都跳过：微信读书的悬浮引导条/工具栏
-        // 恰恰就在滚动容器里，只是 position:fixed/sticky。只排除滚动容器本身
-        // 和它的祖先（全屏阅读布局），再用 isFloatingUi 认出真正的悬浮层。
-        if (el === scroller || isScrollerAncestor(el)) continue;
-        if (!isFloatingUi(el)) continue;
-        var st = window.getComputedStyle(el);
-        if (st.display === 'none' || st.visibility === 'hidden') continue;
-        if (parseFloat(st.opacity || '1') < 0.05) continue;
-        var r = el.getBoundingClientRect();
-        if (r.width < vw * 0.2 || r.height < 8 || r.height > vh * 0.8) continue;
-        if (isTop) top = Math.max(top, r.bottom);
-        else bottom = Math.max(bottom, vh - r.top);
-        var cname = String(el.className || '').replace(/\\s+/g, '.').slice(0, 30);
-        var tag = el.tagName + '.' + cname;
-        if (hits.indexOf(tag) < 0) hits.push(tag);
-        break;
-      }
-    }
-    for (var xi = 0; xi < xs.length; xi++) {
-      var x = Math.round(vw * xs[xi]);
-      for (var yi = 0; yi < ys.length; yi++) {
-        check(x, ys[yi], true);
-        check(x, vh - 1 - ys[yi], false);
-      }
-    }
-    // 命中检测兜底：pointer-events:none 的悬浮层不会出现在 elementsFromPoint 里，
-    // 直接扫 fixed/sticky 元素，同样排除滚动容器和它的祖先。
-    var all = document.querySelectorAll('body *');
-    var fixedInfo = [];
-    for (var ai = 0; ai < all.length && ai < 1500; ai++) {
-      var ael = all[ai];
-      try {
-        var ast = window.getComputedStyle(ael);
-        if ((ast.position === 'fixed' || ast.position === 'sticky') && fixedInfo.length < 12) {
-          var far = ael.getBoundingClientRect();
-          fixedInfo.push(
-            ael.tagName + '.' + String(ael.className || '').replace(/\\s+/g, '.').slice(0, 22) +
-            '@' + Math.round(far.top) + '-' + Math.round(far.bottom)
-          );
-        }
-      } catch (e) {}
-      if (ael === scroller || isScrollerAncestor(ael) || !isFloatingUi(ael)) continue;
-      var ar = ael.getBoundingClientRect();
-      if (ar.width < vw * 0.2 || ar.height < 8 || ar.height > vh * 0.8) continue;
-      if (ar.top <= 2 && ar.bottom > top) top = Math.max(top, ar.bottom);
-      if (ar.bottom >= vh - 2 && ar.top < vh) bottom = Math.max(bottom, vh - ar.top);
-      var atag = ael.tagName + '.' + String(ael.className || '').replace(/\\s+/g, '.').slice(0, 30);
-      if (hits.indexOf(atag) < 0) hits.push(atag);
-    }
-    G.overlayInfo = hits.slice(0, 8).join('|');
-    G.fixedInfo = fixedInfo.join('|');
-    G.overlay = {
-      top: Math.min(top, vh * 0.6),
-      bottom: Math.min(bottom, vh * 0.6)
-    };
-    G.overlayVh = vh;
-    G.overlayAt = Date.now();
-    return G.overlay;
-  }
-
-  if (delta !== null && Math.abs(delta) > 0.5) {
-    scroller.scrollTop = Math.max(0, (scroller.scrollTop || 0) + delta);
-  }
-
-  var ov = edgeOverlays();
-  var safeTop = ov.top;
-  var safeBottom = Math.max(safeTop + 1, vh - ov.bottom);
-  // 收集行位置时多看视口下方两行：窗口向上补一行时要知道下一行的边界在哪
-  // （段落间距、章节标题都不是均匀行距，只看视口内的行算不出来）。
-  var hi = wantLines ? safeBottom + Math.max(80, (G.pitch || 24) * 2) : safeBottom;
-
-  function labelOf(node) {
-    try {
-      var p = node.parentElement;
-      var cls = p ? String(p.className || '').replace(/\\s+/g, '.').slice(0, 26) : '';
-      var txt = String(node.nodeValue || '').replace(/\\s+/g, ' ').trim().slice(0, 14);
-      return txt + '@' + cls;
-    } catch (e) { return ''; }
-  }
-
-  function base() {
-    return {
-      viewport: vh,
-      scrollY: scroller.scrollTop || 0,
-      overlayTop: ov.top,
-      overlayBottom: ov.bottom,
-      scroller: scroller.tagName + '.' + String(scroller.className || '').replace(/\\s+/g, '.').slice(0, 24),
-      debug: 'ov=' + ov.top.toFixed(0) + '/' + ov.bottom.toFixed(0) + ' scroller=' + (scroller.tagName + '.' + String(scroller.className || '').slice(0, 20)) + ' ui=' + (G.overlayInfo || '-') + ' fixed=' + (G.fixedInfo || '-')
-    };
-  }
-
-  // 文字节点是否真的可见：visibility:hidden / opacity:0 的隐藏节点（收起的弹层文案、
-  // 预渲染的章节）getClientRects 照样给矩形，不排掉就会被当成"最靠上的行"去对齐，
-  // 正文整体错位、顶部露半行。
-  function visibleText(node) {
-    var p = node && node.parentElement;
-    if (!p) return false;
-    try {
-      var st = window.getComputedStyle(p);
+  function visibleNode(node) {
+    var el = node && node.parentElement;
+    if (!el) return false;
+    // 一直查到 body：预渲染章节可能整个挂在 opacity:0 的容器里，只查自身会漏。
+    for (var e = el, depth = 0; e && e.nodeType === 1 && depth < 12; e = e.parentElement, depth++) {
+      var st;
+      try { st = window.getComputedStyle(e); } catch (err) { return true; }
       if (st.display === 'none' || st.visibility === 'hidden') return false;
-      return !(parseFloat(st.opacity) < 0.05);
-    } catch (e) {
-      return true;
+      if (parseFloat(st.opacity || '1') < 0.05) return false;
     }
+    return true;
   }
 
-  function rectsOf(node) {
-    var range = document.createRange();
-    try { range.selectNodeContents(node); } catch (e) { return null; }
-    try { return range.getClientRects(); } catch (e) { return null; }
+  // 正文根：所有与视口相交的 .readerChapterContent（预渲染会存在多个容器，
+  // querySelector 只取第一个容易命中加载中/隐藏容器）；没有就回退 .readerContent / body。
+  // 注意：容器自己的 computedStyle 看不出「祖先被 display:none」——微信读书的
+  // canvas 渲染模式会把 DOM 文字层整个藏在隐藏容器里，这里必须连祖先一起查。
+  function hiddenByAncestor(el) {
+    for (var e = el, d = 0; e && e.nodeType === 1 && d < 40; e = e.parentElement, d++) {
+      var st;
+      try { st = window.getComputedStyle(e); } catch (err) { return false; }
+      if (st.display === 'none' || st.visibility === 'hidden') return true;
+      if (parseFloat(st.opacity || '1') < 0.05) return true;
+    }
+    return false;
+  }
+  var roots = [];
+  function addRoot(el) { if (el && roots.indexOf(el) < 0) roots.push(el); }
+  var chapters = document.querySelectorAll('.readerChapterContent');
+  for (var ci = 0; ci < chapters.length; ci++) {
+    var ch = chapters[ci];
+    var nested = false;
+    for (var pp = ch.parentElement; pp; pp = pp.parentElement) {
+      if (classOf(pp).indexOf('readerChapterContent') >= 0) { nested = true; break; }
+    }
+    if (nested) continue;
+    if (hiddenByAncestor(ch)) continue;
+    var cst;
+    try { cst = window.getComputedStyle(ch); } catch (e) { continue; }
+    if (cst.display === 'none' || cst.visibility === 'hidden' || parseFloat(cst.opacity || '1') < 0.05) continue;
+    var cr = ch.getBoundingClientRect();
+    if (cr.width < 20 || cr.height < 4) continue;
+    // 预渲染章节在视口外，跳过；只扫视口附近一屏。
+    if (cr.bottom <= -vh || cr.top >= vh * 2) continue;
+    addRoot(ch);
+  }
+  if (!roots.length) {
+    var rc = document.querySelector('.readerContent');
+    if (rc && !hiddenByAncestor(rc)) addRoot(rc);
+  }
+  if (!roots.length) addRoot(document.body || document.documentElement);
+
+  function inRoots(node) {
+    for (var i = 0; i < roots.length; i++) {
+      var r = roots[i];
+      if (r && (r === node || r.contains(node))) return true;
+    }
+    return false;
   }
 
-  var found = null;
-  var items = [];
+  var bestTop = Infinity, bestH = 0, bestNode = null, seen = 0, rectsSeen = 0;
+  var rejHidden = 0, rejUi = 0, rejPrune = 0, rejEmpty = 0;
+  var firstInfo = '';
+  var tops = [];
 
-  // 把一个文本节点的各行矩形并入结果。setFound 时参与"最靠上的行"竞选，取顶边最小者：
-  // 被切掉大半的行也要露回来（往回滚），这样按一次方向键的净前进量才是整数行，
-  // 不会出现"切 60% 往前跳、切 40% 往回退"的随机步长。
-  // wantLines 时所有矩形都记进 items，供自适应按真实行边界凑整行。
-  function accept(node, rects, setFound) {
-    if (!rects || !rects.length) return;
-    if (!visibleText(node)) return;
+  // 第一个正文文本节点的诊断信息：下次仍 no line 时能直接看出是「没渲染」还是「被过滤」。
+  function noteFirst(node) {
+    if (firstInfo) return;
+    var pe = node && node.parentElement;
+    if (!pe) return;
+    var r;
+    try { r = pe.getBoundingClientRect(); } catch (e) { return; }
+    var chain = '';
+    for (var e = pe, d = 0; e && e.nodeType === 1 && d < 6; e = e.parentElement, d++) {
+      var cls = classOf(e).split(/\\s+/)[0];
+      chain += (chain ? '>' : '') + e.tagName + (cls ? '.' + cls : '');
+    }
+    var st = null;
+    try { st = window.getComputedStyle(pe); } catch (e) {}
+    firstInfo = chain.slice(0, 90) + '@' + Math.round(r.top) + '/' + Math.round(r.height) +
+      (st ? ' ' + st.display + '/' + st.visibility + '/' + st.opacity : '');
+  }
+
+  function consider(node) {
+    if (!node || node.nodeType !== 3) return;
+    var tx = node.nodeValue;
+    if (!tx || !tx.trim()) return;
+    if (!visibleNode(node)) { rejHidden++; return; }
+    if (isUiNode(node)) { rejUi++; return; }
+    var pe = node.parentElement;
+    if (!pe) return;
+    var pr;
+    try { pr = pe.getBoundingClientRect(); } catch (e) { return; }
+    if (pr.bottom <= 0.5 || pr.top >= vh - 0.5) return;
+    var rg = document.createRange();
+    try { rg.selectNodeContents(node); } catch (e) { return; }
+    var rects;
+    try { rects = rg.getClientRects(); } catch (e) { return; }
+    if (!rects.length) rejEmpty++;
     for (var i = 0; i < rects.length; i++) {
       var r = rects[i];
+      rectsSeen++;
       if (r.height < 6 || r.width < 2) continue;
-      var inView = r.bottom > safeTop + 0.5 && r.top < safeBottom - 0.5;
-      if (wantLines && r.top >= safeTop - 1 && r.top < hi) {
-        items.push({ top: r.top, height: r.height, width: r.width });
-      }
-      if (inView && setFound && (!found || r.top < found.top)) {
-        found = { top: r.top, height: r.height, node: node };
+      if (r.bottom <= 0.5 || r.top >= vh - 0.5) continue;
+      // 顶行被切掉一半时 r.top 是负数——这是有效结果，交给调用方滚动对齐。
+      if (r.top < bestTop) { bestTop = r.top; bestH = r.height; bestNode = pe; }
+      if (tops.length < 4000) tops.push(r.top);
+    }
+  }
+
+  // 先用 caret 在视口顶部采样：只读十几个节点，正好能命中「被切一半的顶行」。
+  var source = '';
+  var caretFound = false;
+  var probeYs = [1, 3, 6, 10, 16, 24];
+  var probeXs = [0.5, 0.25, 0.75, 0.35, 0.65];
+  for (var py = 0; py < probeYs.length && !bestNode; py++) {
+    if (probeYs[py] >= vh) continue;
+    for (var px = 0; px < probeXs.length && !bestNode; px++) {
+      var x = Math.round(vw * probeXs[px]);
+      var caret = null;
+      try {
+        if (document.caretRangeFromPoint) caret = document.caretRangeFromPoint(x, probeYs[py]);
+        else if (document.caretPositionFromPoint) {
+          var pos = document.caretPositionFromPoint(x, probeYs[py]);
+          if (pos) { caret = document.createRange(); caret.setStart(pos.offsetNode, pos.offset); caret.collapse(true); }
+        }
+      } catch (e) {}
+      var cn = caret && caret.startContainer;
+      if (cn && cn.nodeType === 3 && inRoots(cn)) {
+        consider(cn);
+        if (bestNode) { source = 'caret'; caretFound = true; }
       }
     }
   }
 
-  // 优先用 caret 采样：只有十几次命中，按住方向键连滚时不会拖慢渲染进程。
-  // 命中点放在正文可用区顶部，且必须属于真实滚动容器。
-  function caretNode(x, y) {
-    var caret = null;
-    if (document.caretRangeFromPoint) {
-      caret = document.caretRangeFromPoint(x, y);
-    } else if (document.caretPositionFromPoint) {
-      var pos = document.caretPositionFromPoint(x, y);
-      if (pos) {
-        caret = document.createRange();
-        caret.setStart(pos.offsetNode, pos.offset);
-        caret.collapse(true);
-      }
-    }
-    var node = caret && caret.startContainer;
-    if (!node || node.nodeType !== 3 || !inScrollerTree(node) || isFloatingUi(node)) return null;
-    return node;
-  }
-
-  var root = scroller && scroller.nodeType === 1 ? scroller : document.body;
-  var probeYs = [safeTop + 2, safeTop + 6, safeTop + 12];
-  var probeXs = [0.5, 0.25, 0.75];
-  var caretHit = null;
-  for (var py = 0; py < probeYs.length && !caretHit; py++) {
-    if (probeYs[py] >= safeBottom - 1) continue;
-    for (var px = 0; px < probeXs.length && !caretHit; px++) {
-      caretHit = caretNode(Math.round(vw * probeXs[px]), Math.round(probeYs[py]));
-    }
-  }
-  if (caretHit) accept(caretHit, rectsOf(caretHit), true);
-
-  // caret 命中失败（canvas / 透明蒙层），或需要收集行位置时，才退回有限扫描：
-  // 先按父元素矩形过滤，最多 limit 个文本节点，避免每轮几千次 getClientRects 把按键滚动拖慢。
-  // 收集模式下 caret 已找到顶行，扫描只负责补全其它行，不改变 found（两条路径判定一致）。
-  function scan(scanRoot, limit, requireScroller) {
-    var seen = 0;
-    if (!scanRoot) return 0;
-    var setFound = !found;
-    var walker = document.createTreeWalker(scanRoot, NodeFilter.SHOW_TEXT);
-    while (seen < limit) {
-      var node = walker.nextNode();
-      if (!node) break;
+  // 扫一个根的全部文本节点；父元素矩形先做快速剪枝。
+  function scanRoot(root) {
+    if (!root) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
       seen++;
+      if (seen > 4000) break;
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      var parent = node.parentElement;
-      if (!parent || (requireScroller && !inScrollerTree(parent))) continue;
-      var pr = parent.getBoundingClientRect();
-      if (pr.bottom <= safeTop || pr.top >= hi) continue;
-      if (isFloatingUi(node)) continue;
-      accept(node, rectsOf(node), setFound);
+      noteFirst(node);
+      var pe2 = node.parentElement;
+      if (!pe2) continue;
+      var pr2;
+      try { pr2 = pe2.getBoundingClientRect(); } catch (e) { continue; }
+      if (pr2.bottom <= 0.5 || pr2.top >= vh - 0.5) { rejPrune++; continue; }
+      consider(node);
     }
-    return seen;
   }
 
-  var seen = 0;
-  var seenAll = 0;
-  if (!found || wantLines) seen = scan(root, 250, true);
-  // 再兜底一次：整页文本扫描（不再限制在 scroller 子树内，上限放宽到 600）。
-  // 微信读书内部容器判错时这一路仍能找到正文行；悬浮 UI 仍由 isFloatingUi（含写死规则）排除。
-  if (!found || (wantLines && items.length < 2)) {
-    seenAll = scan(document.body || document.documentElement, 600, false);
+  // 无论 caret 是否命中都扫一遍正文根：caret 通常只命中一个单字节点，
+  // 还需要下一行的 top 来判断「顶行切得多时滚到下一整行」。
+  for (var ri = 0; ri < roots.length; ri++) scanRoot(roots[ri]);
+  // 章节容器没找到文字时逐级回退：.readerContent → body。
+  if (!bestNode) {
+    var fallback = document.querySelector('.readerContent');
+    if (fallback && roots.indexOf(fallback) < 0) { roots.push(fallback); scanRoot(fallback); }
   }
+  if (!bestNode) {
+    var bodyRoot = document.body || document.documentElement;
+    if (bodyRoot && roots.indexOf(bodyRoot) < 0) { roots.push(bodyRoot); scanRoot(bodyRoot); }
+  }
+  if (bestNode) source = caretFound ? 'caret+scan' : 'scan';
 
-  var out = base();
-  if (!found) {
-    out.lineHeight = 0;
-    out.lineTop = 0;
-    out.debug = 'no text line, caret+scan=' + seen + '+all=' + seenAll + ' ' + (out.debug || '');
-    return out;
+  // 把矩形 top 聚类成行（同一行不同 span 的 top 差几像素），取最上面两行。
+  tops.sort(function (a, b) { return a - b; });
+  var lineTops = [];
+  for (var ti = 0; ti < tops.length; ti++) {
+    if (!lineTops.length || tops[ti] - lineTops[lineTops.length - 1] > 8) lineTops.push(tops[ti]);
+    if (lineTops.length >= 8) break;
   }
-  out.lineHeight = found.height;
-  // 相对正文可用区顶部；贴顶时滚到 safeTop 即可。
-  out.lineTop = found.top - safeTop;
-  out.label = labelOf(found.node);
+  var lineTop = lineTops.length ? lineTops[0] : 0;
+  var measuredPitch = lineTops.length > 1 ? lineTops[1] - lineTops[0] : 0;
 
-  // 把矩形按行归并：顶边相差不到 6px 的属于同一行（一行字被多个 span 切开、上下标、
-  // 中西文混排），以最宽的矩形代表这一行——上下标更窄且顶边偏高，不能让它决定行的位置。
-  function clusterLines(list) {
-    list.sort(function (a, b) { return a.top - b.top; });
-    var merged = [];
-    for (var ci = 0; ci < list.length; ci++) {
-      var it = list[ci];
-      var last = merged.length ? merged[merged.length - 1] : null;
-      if (last && it.top - last.top < 6) {
-        if (it.width > last.width) { last.top = it.top; last.height = it.height; last.width = it.width; }
-      } else {
-        merged.push({ top: it.top, height: it.height, width: it.width });
-      }
-    }
-    return merged;
+  // 行距：实测相邻行间距最可靠；其次正文节点的 CSS line-height；最后用字形矩形高度。
+  var pitch = measuredPitch >= 6 && measuredPitch <= 400 ? measuredPitch : 0;
+  if (!pitch) {
+    try {
+      if (bestNode) pitch = parseFloat(window.getComputedStyle(bestNode).lineHeight) || 0;
+    } catch (e) {}
   }
-  function median(arr) {
-    if (!arr.length) return NaN;
-    arr.sort(function (a, b) { return a - b; });
-    return arr[arr.length >> 1];
-  }
-
-  // 真实行距（相邻行顶边间距）。文字矩形高度只是字体内容盒（Source Han / Noto CJK 约
-  // 1.45em），不等于 CSS line-height；拿它凑整行，行数一多底部必然露半行。
-  // 优先级：CSS line-height（浏览器排行框用的就是它，normal 解析成 NaN）→ 实测相邻行
-  // 间距（段内行距一定 ≤ 段间距：过滤掉异常小值后取最小值，短段落多时中位数会被
-  // 段间距带偏）→ 文字矩形高度。
-  var lines = clusterLines(items).filter(function (l) { return l.top >= found.top - 1; });
-  var gaps = [];
-  for (var gi = 1; gi < lines.length; gi++) gaps.push(lines[gi].top - lines[gi - 1].top);
-  var pitch = NaN;
-  var lh = NaN;
-  try { lh = parseFloat(window.getComputedStyle(found.node.parentElement).lineHeight); } catch (e) {}
-  if (lh >= found.height * 0.9 && lh <= found.height * 4) pitch = lh;
   if (!(pitch >= 6)) {
-    var med = median(gaps.slice());
-    var normal = gaps.filter(function (g) { return g >= med * 0.6; });
-    if (normal.length) pitch = Math.min.apply(null, normal);
+    try {
+      var rr = roots[0] || document.querySelector('.readerChapterContent');
+      if (rr) pitch = parseFloat(window.getComputedStyle(rr).lineHeight) || 0;
+    } catch (e) {}
   }
-  if (!(pitch >= 6 && pitch <= 400)) pitch = found.height;
-  out.linePitch = pitch;
-  G.pitch = pitch;
-  if (wantLines) {
-    // 相对正文可用区顶部的各行顶边（含视口下方两行），宿主据此找最近的行边界
-    out.lines = lines.map(function (l) { return { top: l.top - safeTop, height: l.height }; });
-  }
-  return out;
-})({ delta: __DELTA__, fit: __FIT__ })
+  if (!(pitch >= 6)) pitch = bestH || 20;
+
+  // 下一行的 top：顶行被切掉大半时，滚到下一整行比往回滚更符合阅读方向。
+  var nextTop = lineTops.length > 1 ? lineTops[1] : lineTop + pitch;
+
+  // canvas 渲染模式诊断：微信读书部分章节把正文画到 canvas，DOM 文字层不可见。
+  var canvasInfo = '';
+  try {
+    var cs = document.querySelectorAll('canvas');
+    var vis = [];
+    for (var ci2 = 0; ci2 < cs.length && vis.length < 3; ci2++) {
+      var cr2 = cs[ci2].getBoundingClientRect();
+      if (cr2.width < 2 || cr2.height < 2) continue;
+      vis.push(Math.round(cr2.width) + 'x' + Math.round(cr2.height));
+    }
+    canvasInfo = cs.length + (vis.length ? ':' + vis.join(',') : '');
+  } catch (e) {}
+
+  return {
+    viewport: vh,
+    scrollY: y,
+    found: !!bestNode,
+    lineTop: lineTop,
+    nextTop: nextTop,
+    lineHeight: bestH,
+    linePitch: pitch,
+    cssPitch: pitch,
+    scroller: scroller ? (scroller.tagName + '.' + classOf(scroller).split(/\\s+/)[0]).slice(0, 40) : '',
+    source: source,
+    label: bestNode ? String(bestNode.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 14) : '',
+    scanned: seen,
+    roots: roots.length,
+    rects: rectsSeen,
+    canvas: canvasInfo,
+    rej: 'h' + rejHidden + ' u' + rejUi + ' p' + rejPrune + ' e' + rejEmpty,
+    first: firstInfo
+  };
+})(__DELTA__)
 `
-
-const LINE_SNAP_POLL_MS = 350
-/** 可视高度超过约 2.2 行就视为普通窗口，交回正常浏览 */
-const LINE_SNAP_MAX_RATIO = 2.2
-/** 窗口本身很矮（DIP）时也算小条（兼容网页自带顶栏占位的站点） */
-const LINE_SNAP_MAX_HEIGHT = 160
-/** 贴顶后把可视高度收敛到整数行，差值小于 2px 不再折腾窗口 */
-const LINE_FIT_MIN_DELTA = 2
-/** 用户滚动期间禁止改窗口高度：微信读书每次 resize 都会重排，滚轮会像卡住一样 */
-const LINE_FIT_SCROLL_HOLD_MS = 550
-/** 自己刚调完高度的冷却期：期间 scrollY 变化视为 resize 回流，不当成用户滚动 */
-const LINE_FIT_RESIZE_COOLDOWN = 1200
-
-interface LineInfo {
-  lineHeight: number
-  lineTop: number
-  viewport: number
-  scrollY: number
-  /** 页面自身固定的顶栏/底栏占掉的高度（CSS px），正文对齐要避开 */
-  overlayTop: number
-  overlayBottom: number
-  /** 实际滚动容器摘要（诊断用） */
-  scroller?: string
-  /** 取不到行时带回的诊断信息 */
-  debug?: string
-  /** 命中的文字节点摘要（诊断用） */
-  label?: string
-  /** 真实行距（CSS px）：相邻行顶边间距 / CSS line-height。文字矩形高度≠行距 */
-  linePitch?: number
-  /** fit=true 时带回：相对正文可用区顶部的各行顶边（含视口下方两行），自适应凑整行用 */
-  lines?: Array<{ top: number; height: number }>
-}
 
 let lineSnapPoll: number | null = null
 let lineSnapTimer: number | null = null
 let lineSnapBusy = false
 let lineSnapLastScrollY = Number.NaN
-/** 上一次按像素对齐时的 scrollY（避免同一位置反复截屏） */
-let lineSnapPixelY = Number.NaN
-let lineSnapFailStreak = 0
-/** 连续吸附计数与预期落点：防「永远对不齐就每轮再滚一格」把整页滚到章节末尾（固定顶栏导致） */
-let lineSnapChaseStreak = 0
-let lineSnapExpectedY = Number.NaN
-/** 连滚保护触发后的冷却截止时间戳：冷却期内停止追滚，过后自动清零重试，避免一次误判就永久卡死 */
-let lineSnapGuardUntil = 0
-const LINE_SNAP_GUARD_COOLDOWN = 2000
+/** 已贴齐的滚动位置：同一位置不再重复测量/滚动 */
+let lineSnapSettledY = Number.NaN
+/** 截屏兜底的最小间隔：DOM 找不到行时不必每 400ms 截一次图 */
+let lineSnapPixelAt = 0
 let lineSnapNoteAt = 0
 let lineSnapNote = ''
-/** 自适应高度：记录上一次主动调整后的窗口高度，避免 resize 递归抖动 */
-let lineFitExpectedWindowHeight = Number.NaN
-let lineFitLineHeight = Number.NaN
-let lineFitCovered = Number.NaN
-let lineFitLastAt = 0
-/** 上一次自适应前的高度与位移：用来识别"调整被系统最小高度/屏幕边缘钳住、没到位" */
-let lineFitPrevWindowHeight = Number.NaN
-let lineFitLastDy = 0
-/** 需要重新按行边界凑整行：刚吸附滚动过 / 页面自己滚过 / 窗口被改过尺寸 */
-let lineFitDirty = true
-/** 在此之前不允许改窗口高度：用户还在滚，或自己刚 resize 完还在回流 */
-let lineFitHoldUntil = 0
-/** 在此之前 scrollY 变化都视为自己 resize 的回流，不触发"用户滚动"处理 */
-let lineSnapIgnoreScrollUntil = 0
-/** 刚调完高度的宽限期：resize 事件与 IPC 回包时序有先后，期间的高度不一致不算用户拖动 */
-const LINE_FIT_SETTLE_MS = 600
 
-/**
- * 重置贴顶/自适应的全部瞬时状态。页面重载、开关切换、网页缩放或行高基准变化
- * （换字体/字号）时都要调用，否则旧的缓存会让新排版继续按错误的行高去对齐。
- */
+// 兼容块外引用：这些变量在 resize / 设置变化时会被置位，简化实现里只当作"需要重新校准"
+let lineFitDirty = true
+
 function resetLineSnapState(): void {
-  lineSnapFailStreak = 0
-  lineSnapChaseStreak = 0
-  lineSnapExpectedY = Number.NaN
   lineSnapLastScrollY = Number.NaN
-  lineSnapPixelY = Number.NaN
-  lineSnapGuardUntil = 0
-  lineFitExpectedWindowHeight = Number.NaN
-  lineFitLineHeight = Number.NaN
-  lineFitCovered = Number.NaN
-  lineFitPrevWindowHeight = Number.NaN
-  lineFitLastDy = 0
+  lineSnapSettledY = Number.NaN
+  lineSnapBusy = false
   lineFitDirty = true
-  lineFitHoldUntil = 0
-  lineSnapIgnoreScrollUntil = 0
 }
 
-/** 诊断日志（写入 trace.log）：1 秒内最多一条，关键动作立即记。 */
 function noteLineSnap(message: string, force = false): void {
   const now = Date.now()
-  if (!force && message === lineSnapNote && now - lineSnapNoteAt < 15000) return
+  if (!force && message === lineSnapNote && now - lineSnapNoteAt < 10000) return
   if (!force && now - lineSnapNoteAt < 800) return
   lineSnapNoteAt = now
   lineSnapNote = message
   window.api.debugLog(`[linesnap] ${message}`)
 }
 
-async function measureLine(el: WebviewElement, delta: number | null, fit = false): Promise<LineInfo | null> {
-  const arg = delta === null ? 'null' : delta.toFixed(2)
+/** 读页面状态；delta 非空时先滚动再读。 */
+async function measureLine(
+  el: WebviewElement,
+  delta: number | null,
+  _fit = false
+): Promise<LineInfo | null> {
   try {
-    const code = LINE_SCRIPT.replace('__DELTA__', arg).replace('__FIT__', fit ? 'true' : 'false')
-    return (await el.executeJavaScript(code)) as LineInfo | null
+    const code = DOM_LINE_SCRIPT.replace('__DELTA__', delta === null ? 'null' : delta.toFixed(2))
+    const out = (await el.executeJavaScript(code)) as LineInfo | null
+    if (!out || !Number.isFinite(out.viewport) || out.viewport <= 0) return null
+    if (!Number.isFinite(out.cssPitch) || out.cssPitch <= 0) {
+      out.cssPitch = out.lineHeight > 6 ? out.lineHeight : 20 // 兜底行距
+      out.linePitch = out.cssPitch
+    }
+    return out
   } catch (err) {
     noteLineSnap(`measure=err ${err instanceof Error ? err.message : String(err)}`)
     return null
@@ -1103,32 +1086,27 @@ async function measureLine(el: WebviewElement, delta: number | null, fit = false
 }
 
 interface PixelLine {
-  /** 需要滚动的 CSS px（正数向下、负数向上把被切的行露回来） */
   delta: number
-  /** 估算的墨迹高度（CSS px），自动播放速度用 */
   lineHeight: number
-  /** 相邻文字行顶边间距（CSS px），窗口自适应用；墨迹高度不等于行距 */
   linePitch: number
-  /** 诊断：文字块数量 */
   bands: number
-  /** 诊断：贴顶目标在图片里的像素位置 */
   topPx: number
-  /** 诊断：图片像素高度 */
   imgHeight: number
-  /** 相对正文可用区顶部的各行顶边（CSS px），自适应按真实行边界凑整用 */
-  boundaries: Array<{ top: number; height: number }>
 }
 
 /**
- * Canvas 渲染的页面（如微信读书部分书籍）DOM 里没有文字节点，只能截屏按像素找行：
- * 把无墨迹的像素行当行间距，切出每行文字块的上下边界，再换算成 CSS 像素去滚动。
+ * 截屏找行：DOM 文字层不可见时的兜底（微信读书 canvas 渲染模式）。
+ * 把 webview 截成图，按背景色差异找文字带；delta 单位是 CSS px。
+ * 这是 08:17~08:27 实测能吸附的那套算法，保留其切行处理。
  */
 async function measureLineByPixels(
   el: WebviewElement,
   viewportCss: number,
-  overlayTop: number,
-  overlayBottom: number
+  overlayTop = 0,
+  overlayBottom = 0,
+  _cssPitch = 0
 ): Promise<PixelLine | null> {
+  if (!Number.isFinite(viewportCss) || viewportCss <= 0) return null
   let image: { getSize(): { width: number; height: number }; toDataURL(): string }
   try {
     image = await el.capturePage()
@@ -1156,9 +1134,15 @@ async function measureLineByPixels(
   const w = size.width
   const h = size.height
   const data = ctx.getImageData(0, 0, w, h).data
-  // 网页自带固定顶栏/底栏不是正文，截屏里要把它们排除，否则会把底栏按钮
-  // 当成文字行去对齐，表现为「文字被遮住还在滚」。
-  const pxPerCss = h / viewportCss
+  // 窗口被屏幕边缘裁掉时 capturePage 可能只返回可见部分。按 webview 的实际
+  // CSS 高度 × DPR 校正比例，避免把「图片像素」当成完整视口而滚过头。
+  let hostH = 0
+  try {
+    hostH = el.getBoundingClientRect().height * (window.devicePixelRatio || 1)
+  } catch { /* 忽略 */ }
+  const scaleH =
+    hostH > 0 && Math.abs(hostH - h) > Math.max(4, h * 0.06) ? hostH : h
+  const pxPerCss = scaleH / viewportCss
   const safeTop = Math.min(h - 1, Math.max(0, Math.floor(overlayTop * pxPerCss)))
   const safeBottom = Math.max(safeTop + 1, Math.min(h, Math.ceil(h - overlayBottom * pxPerCss)))
   // 背景色取全图出现最多的颜色（文字只占少数像素）
@@ -1211,16 +1195,19 @@ async function measureLineByPixels(
     }
   }
   if (!bands.length) return null
-  // 用不贴边的文字块估算正常行高（排除图片、分隔线）
+  // 用不贴边的文字块估算正常行高（排除图片、分隔线）。窗口只有一行时
+  // 所有块都贴边，inner 为空，退回全部块的中位数。
   const inner = bands
     .filter((b) => b.top > safeTop + 1 && b.bottom < safeBottom - 1)
     .map((b) => b.bottom - b.top)
     .sort((a, b) => a - b)
-  const typical = inner.length ? inner[Math.floor(inner.length / 2)] : 0
+  const allHeights = bands.map((b) => b.bottom - b.top).sort((a, b) => a - b)
+  const typical = inner.length
+    ? inner[Math.floor(inner.length / 2)]
+    : allHeights[Math.floor(allHeights.length / 2)]
   if (typical < 6) return null
-  const cssPerPx = viewportCss / h
-  // 窗口自适应必须用行距（相邻文字块顶边间距），不能用墨迹高度：
-  // 墨迹只有 ~11px，行距却可能 ~24px，拿墨迹高度凑整行必然还是露出半行。
+  const cssPerPx = viewportCss / scaleH
+  // 行距用相邻文字块顶边间距（墨迹高度不是行距）
   const tops = bands
     .filter((b) => {
       const bh = b.bottom - b.top
@@ -1239,53 +1226,41 @@ async function measureLineByPixels(
   const linePitch = Math.min(pitchPx * cssPerPx, AUTO_SCROLL_MAX_LINE)
   const top = bands[0]
   const topHeight = top.bottom - top.top
-  // 行高守卫：顶块比常规行大得多（图片/合并块）时退回常规行高，
-  // 且结果不超过上限——否则自动播放速度爆表，整页一两秒就冲到底。
   const lineOf = (px: number): number =>
     Math.min((px > typical * 1.6 ? typical : px) * cssPerPx, AUTO_SCROLL_MAX_LINE)
-  const boundaries = bands.map((b) => ({
-    top: (b.top - safeTop) * cssPerPx,
-    height: (b.bottom - b.top) * cssPerPx
-  }))
   if (top.top > safeTop + 1) {
-    // 顶部有留白，把第一块贴到正文可用区顶部（避开网页固定顶栏）
+    // 顶部有留白，把第一块贴到顶部
     return {
       delta: (top.top - safeTop) * cssPerPx,
       lineHeight: lineOf(topHeight),
       linePitch,
       bands: bands.length,
       topPx: top.top,
-      imgHeight: h,
-      boundaries
+      imgHeight: h
     }
   }
-  // 顶块贴着可用区顶边：要么本来就对齐，要么上一行被切掉了一截。
-  // 用第二块的顶边反推切掉了多少（行距 − 第二块到顶边的距离），比拿墨迹高度猜稳：
-  // 单看高度分不清"被切了 20%"和"这行本来就没有下降部"。旧逻辑只要顶块高度
-  // ≥ 常规的 65% 就当"已对齐"，被切掉 1/3 的行会一直卡在那儿。
+  // 顶块贴着顶边：用第二块顶边反推上一行被切掉多少
   let cutPx = Number.NaN
   if (bands.length >= 2) {
     const d1 = bands[1].top - safeTop
     if (Math.abs(d1 - pitchPx) <= pitchPx * 0.25) cutPx = pitchPx - d1
   }
   if (Number.isFinite(cutPx) && cutPx <= 1.5) {
-    // 顶部已经是一整行
-    return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h, boundaries }
+    return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
   }
   if (Number.isFinite(cutPx) && cutPx < pitchPx * 0.5) {
-    // 切掉不到一半：往回滚一点把这一行露全，方向键的净前进量才是整数行
+    // 切掉不到一半：往回滚一点把这一行露全
     return {
       delta: -cutPx * cssPerPx,
       lineHeight: lineOf(topHeight),
       linePitch,
       bands: bands.length,
       topPx: top.top,
-      imgHeight: h,
-      boundaries
+      imgHeight: h
     }
   }
   if (topHeight < typical * 0.65 || (Number.isFinite(cutPx) && cutPx >= pitchPx * 0.5)) {
-    // 顶部这一行被切掉一半以上，改把下一整行贴到顶
+    // 顶行被切掉一半以上：把下一整行贴到顶部
     const next = bands.find(
       (b) =>
         b.top > safeTop + 1 &&
@@ -1299,11 +1274,9 @@ async function measureLineByPixels(
         linePitch,
         bands: bands.length,
         topPx: next.top,
-        imgHeight: h,
-        boundaries
+        imgHeight: h
       }
     }
-    // 下方没有完整行可贴（窗口只有一行）：退而求其次，把被切的这行露回来
     if (Number.isFinite(cutPx)) {
       return {
         delta: -cutPx * cssPerPx,
@@ -1311,380 +1284,113 @@ async function measureLineByPixels(
         linePitch,
         bands: bands.length,
         topPx: top.top,
-        imgHeight: h,
-        boundaries
+        imgHeight: h
       }
     }
     return null
   }
-  // 顶部已经是一整行
-  return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h, boundaries }
+  return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
 }
 
-/**
- * 在真实行边界里挑最接近当前可用高度的落点（相对正文可用区顶部，CSS px）。
- * 露出一半以上的行补全到下一行边界；不足一半的那行整行去掉；已经落在行边界上、
- * 或下方是章末留白时返回 NaN 表示不用动。
- *
- * 为什么不按"行高 × N"凑：段落间距、章节标题都不是均匀行距，窗口里只要落进一个
- * 段间距，按均匀行距算出来的 N 行就必然在底部露半行。行边界是实测的，有多少种
- * 间距都对得上。
- */
-function chooseFitTarget(
-  boundaries: Array<{ top: number; height: number }>,
-  usable: number,
-  pitch: number,
-  prefer: 'grow' | 'shrink' | null
-): number {
-  const bs = boundaries
-    .map((b) => b.top)
-    .filter((top) => Number.isFinite(top))
-    .sort((a, b) => a - b)
-  if (!bs.length) return Number.NaN
-  // 可用高度落在第几个行槽里（bs[k] ≤ usable < bs[k+1]）
-  let k = -1
-  for (let i = 0; i < bs.length; i++) {
-    if (bs[i] <= usable - LINE_FIT_MIN_DELTA) k = i
-  }
-  if (k < 0) return bs[0]
-  const top = bs[k]
-  // 行槽 = 这一行顶边到下一行顶边，含段落间距；行框 = 真正放文字的高度（行距）
-  const bottom = k + 1 < bs.length ? bs[k + 1] : top + pitch
-  const lineBox = Math.min(pitch, bottom - top)
-  const visible = usable - top
-  // 这一行已完整显示：可用高度落在行边界上，或再往下是章末留白，都不动
-  if (visible >= lineBox - 1) {
-    return usable >= bottom - LINE_FIT_MIN_DELTA ? Number.NaN : bottom
-  }
-  // 只剩这一行时不能再去掉，只能补全
-  if (k === 0 || prefer === 'grow') return bottom
-  // prefer=shrink：上一次向上补被屏幕/系统钳住，改为去掉这行
-  if (prefer === 'shrink') return Math.max(0, top - 1)
-  // 被切的行露出一半以上补全（连段落间距一起补齐，底部留白和其它位置一致），不足一半的整行去掉
-  if (visible >= lineBox * 0.5) return bottom
-  // 留 1px 余量，防止 DIP 取整后露出下一行顶边
-  return Math.max(0, top - 1)
+/** 顶行是否已经贴齐。顶行只剩 ≤2px 残影时也认作对齐，避免字形框略高于行距时一直往上追。 */
+function isLineAligned(state: LineInfo): boolean {
+  if (!state.found || !Number.isFinite(state.lineTop)) return false
+  if (Math.abs(state.lineTop) < 1) return true
+  return state.lineTop < 0 && state.lineTop + state.lineHeight <= 2
 }
 
-/** 这一轮是否值得重新凑整行：刚吸附/页面滚过、距上次自适应超过 2 秒、或窗口高度变了。 */
-function shouldFitNow(): boolean {
-  // 滚动中 / 自己刚 resize 完：这一轮绝不凑整行，否则会和滚轮抢窗口高度
-  if (Date.now() < lineFitHoldUntil) return false
-  if (lineFitDirty) return true
-  if (Date.now() - lineFitLastAt >= LINE_SNAP_POLL_MS * 6) return true
-  return (
-    Number.isFinite(lineFitExpectedWindowHeight) &&
-    Math.abs(window.innerHeight - lineFitExpectedWindowHeight) > LINE_FIT_MIN_DELTA
-  )
-}
-
-/**
- * 小条模式自适应：把网页可视高度收敛到整数行，避免底部露出半行。
- * 只改阅读窗口高度，位置和宽度不动。
- *
- * 用户手动拖过窗口后不锁死：停稳后只向最近的行边界贴一次（最多动半行，不会再像
- * 以前那样向上撑回一整行），否则之后每次吸附底部都会带半行。
- *
- * pitch 必须是真实行距（linePitch），不能用文字矩形高度：矩形只是字体内容盒，
- * 比行距小，拿它算 N 行，窗口高度就差 (行距 − 内容盒) × N，底部露半行。
- */
-async function fitViewportToLines(
-  pitch: number,
-  viewport: number,
-  covered: number,
-  boundaries: Array<{ top: number; height: number }> = []
-): Promise<void> {
-  if (!Number.isFinite(pitch) || pitch <= 0) return
-  if (!Number.isFinite(viewport) || viewport <= 0) return
-  const cover = Number.isFinite(covered) ? Math.max(0, covered) : 0
-  // 用户还在滚，或自己刚调完高度还在回流：这一轮只记待办，绝不动窗口高度。
-  // 微信读书会因 resize 重新排版，滚动中反复 resize 就是"鼠标滑不了"的根因。
-  if (Date.now() < lineFitHoldUntil) {
-    lineFitDirty = true
-    return
-  }
-
-  const winH = window.innerHeight
-  const sinceFit = Date.now() - lineFitLastAt
-  const mismatch =
-    Number.isFinite(lineFitExpectedWindowHeight) &&
-    Math.abs(winH - lineFitExpectedWindowHeight) > LINE_FIT_MIN_DELTA
-  let prefer: 'grow' | 'shrink' | null = null
-  if (mismatch && sinceFit > LINE_FIT_SETTLE_MS) {
-    const prev = lineFitPrevWindowHeight
-    const want = lineFitExpectedWindowHeight
-    // 上一次主动调高度没调到位（被系统最小高度 / 屏幕边缘钳住）：实际高度停在
-    // 调整前与目标之间。这次改用相反方向凑整行。
-    const clamped =
-      Number.isFinite(prev) &&
-      ((lineFitLastDy < 0 && winH > want + LINE_FIT_MIN_DELTA && winH <= prev + LINE_FIT_MIN_DELTA) ||
-        (lineFitLastDy > 0 && winH < want - LINE_FIT_MIN_DELTA && winH >= prev - LINE_FIT_MIN_DELTA))
-    if (clamped) {
-      prefer = lineFitLastDy < 0 ? 'grow' : 'shrink'
-      noteLineSnap(`fit resize clamped (prev=${prev} want=${want} got=${winH}), prefer ${prefer}`, true)
-    } else {
-      // 用户自己拖了窗口：按新高度向最近行边界贴一次（最多半行），之后不再反复动
-      noteLineSnap(`fit: window resized (want=${want} got=${winH}), snap to nearest boundary`, true)
-    }
-    // 以当前实际高度为基准重新起算，别把用户的尺寸当成"上一轮没调完"
-    lineFitPrevWindowHeight = Number.NaN
-    lineFitLastDy = 0
-  }
-  const lineChanged = Number.isFinite(lineFitLineHeight) && Math.abs(pitch - lineFitLineHeight) > 1
-  const coverChanged = Number.isFinite(lineFitCovered) && Math.abs(cover - lineFitCovered) > 2
-  // 刚调过就别在 resize 回调里反复触发；刚吸附过 / 手动改尺寸 / 行距 / 遮挡高度变化则重算
-  if (!mismatch && !lineFitDirty && !lineChanged && !coverChanged && sinceFit < LINE_SNAP_POLL_MS * 6) {
-    return
-  }
-
-  const usable = Math.max(1, viewport - cover)
-  let target: number
-  if (boundaries.length >= 2) {
-    target = chooseFitTarget(boundaries, usable, pitch, prefer)
-  } else {
-    // 没拿到足够的行边界：按均匀行距兜底，只处理"最后一行被切"的情况
-    const exact = usable / pitch
-    const frac = exact - Math.floor(exact)
-    const whole = Math.floor(exact)
-    if (frac < 0.08 || frac > 0.92) target = Number.NaN
-    else if (prefer === 'shrink' && whole >= 1) target = whole * pitch - 1
-    else if (frac >= 0.5 || whole < 1 || prefer === 'grow') target = Math.ceil(exact) * pitch
-    else target = whole * pitch - 1
-  }
-  if (!Number.isFinite(target)) {
-    lineFitDirty = false
-    return
-  }
-  const dyCss = target - usable
-  if (Math.abs(dyCss) < LINE_FIT_MIN_DELTA) {
-    lineFitDirty = false
-    return
-  }
-  // viewport / pitch 是 webview 内的 CSS px，窗口 bounds 是宿主 DIP。
-  // 差一个 webZoom：0.95 时歪得不多，其他缩放值会直接过调或欠调。
-  const dy = Math.round(dyCss * settings.webZoom)
-  if (dy === 0) {
-    lineFitDirty = false
-    return
-  }
-  const targetHeight = winH + dy
-  if (targetHeight < 1) return
-
-  try {
-    await window.api.resizeWindowBy('s', 0, dy)
-    lineFitPrevWindowHeight = winH
-    lineFitLastDy = dy
-    lineFitExpectedWindowHeight = winH + dy
-    lineFitLineHeight = pitch
-    lineFitCovered = cover
-    lineFitLastAt = Date.now()
-    // 冷却期内的 scrollY 变化是 resize 回流，不是用户滚动；同时禁止再次 resize
-    lineFitHoldUntil = lineFitLastAt + LINE_FIT_RESIZE_COOLDOWN
-    // 多留一个轮询周期，确保 resize 后的异步回流不会被误判成"用户又滚了"
-    lineSnapIgnoreScrollUntil = lineFitLastAt + LINE_FIT_RESIZE_COOLDOWN + LINE_SNAP_POLL_MS
-    lineFitDirty = false
-    noteLineSnap(
-      `fit vh=${viewport.toFixed(1)} usable=${usable.toFixed(1)} pitch=${pitch.toFixed(1)} lines=${boundaries.length} cover=${cover.toFixed(1)} target=${target.toFixed(1)} dyCss=${dyCss.toFixed(1)} dy=${dy}${prefer ? ` prefer=${prefer}` : ''}`,
-      true
-    )
-  } catch {
-    /* 窗口已关闭或正在缩放时忽略，下一轮再试 */
-  }
-}
-
+/** 单次吸附：测量一次、滚一次、记录位置。没有状态机、没有复核重滚。 */
 async function runLineSnap(): Promise<void> {
   if (lineSnapBusy) return
-  // 自动播放期间交给网页匀速滚动，整行吸附会抢滚动位置
-  if (settings.autoScroll) return
-  if (!settings.lineSnap) return
-  if (document.visibilityState !== 'visible') {
-    noteLineSnap(`skip: visibility=${document.visibilityState}`)
-    return
-  }
-  // 连滚保护冷却：期内彻底停手（等用户/网页稳定），到期清零计数后恢复，
-  // 不再像以前那样一次触发就永久 return，导致文字卡在半行被遮的位置。
-  const now = Date.now()
-  if (lineSnapGuardUntil > 0) {
-    if (now < lineSnapGuardUntil) return
-    lineSnapGuardUntil = 0
-    lineSnapChaseStreak = 0
-    lineSnapExpectedY = Number.NaN
-    lineSnapLastScrollY = Number.NaN
-    lineSnapPixelY = Number.NaN
-    noteLineSnap('guard cooldown over, retry', true)
-  }
-  // 滚动中 / 自己刚 resize 完的回流期：连吸附都先停手，等排版稳定再一次性贴齐+凑整行
-  if (Date.now() < lineFitHoldUntil) return
+  if (settings.autoScroll || !settings.lineSnap) return
+  if (document.visibilityState !== 'visible') return
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
+  // 只对微信读书正文页生效
+  try {
+    const url = el.getURL()
+    if (url && /weread\.qq\.com/.test(url) && !/\/web\/reader\//.test(url)) return
+  } catch { /* 忽略 */ }
   lineSnapBusy = true
   try {
-    // 需要重新凑整行时才让脚本顺带收集行边界（要扫节点，平时不开）
-    const wantFit = shouldFitNow()
-    const first = await measureLine(el, null, wantFit)
-    if (!first) {
-      noteLineSnap('measure=null')
+    const state = await measureLine(el, null)
+    if (!state) return
+    if (window.innerHeight > LINE_SNAP_MAX_HEIGHT) return
+    // 用户正在滚：记下位置，等停稳（DOM / 截屏两条路共用）
+    if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5) {
+      lineSnapLastScrollY = state.scrollY
+      lineSnapSettledY = Number.NaN
       return
     }
-    if (!Number.isFinite(first.viewport) || first.viewport <= 0) return
-    const domLine = Number.isFinite(first.lineHeight) && first.lineHeight > 0
-    // 正在滚动时先不动，等停下来再对齐，避免和滚轮抢滚动位置
-    if (Number.isFinite(lineSnapLastScrollY) && Math.abs(first.scrollY - lineSnapLastScrollY) > 0.5) {
-      lineSnapLastScrollY = first.scrollY
-      // 自己刚 resize 完的回流：更新基准就走，不当用户滚动、不重新排队
-      if (now < lineSnapIgnoreScrollUntil) return
-      // 位置变化若不是我们上一轮吸附滚出来的（用户/网页自己滚了），解除连滚保护
-      if (Number.isFinite(lineSnapExpectedY) && Math.abs(first.scrollY - lineSnapExpectedY) > 0.5) {
-        lineSnapChaseStreak = 0
-        lineSnapExpectedY = Number.NaN
-      }
-      // 用户/网页还在滚：这一轮只读位置，不吸附也不 resize，避免和滚轮抢控制权。
-      // 停稳后再由定时任务一次性贴齐 + 凑整行，底部不会长期露半行。
-      lineFitHoldUntil = now + LINE_FIT_SCROLL_HOLD_MS
-      lineFitDirty = true
-      scheduleLineSnap(LINE_FIT_SCROLL_HOLD_MS + 120)
-      return
-    }
-    lineSnapLastScrollY = first.scrollY
-
-    if (!domLine) {
-      // Canvas 渲染的页面（如微信读书部分书籍）：DOM 里没有文字节点，改用截屏找行
-      if (window.innerHeight > LINE_SNAP_MAX_HEIGHT) return
-      if (lineSnapPixelY === first.scrollY) return
-      const px = await measureLineByPixels(
-        el,
-        first.viewport,
-        first.overlayTop || 0,
-        first.overlayBottom || 0
-      )
-      if (!px || !Number.isFinite(px.delta)) {
-        noteLineSnap(`pixel=null ${first.debug || ''}`)
-        return
-      }
-      if (Math.abs(px.delta) < 1.2) {
-        lineSnapPixelY = first.scrollY
-        lineSnapChaseStreak = 0
+    lineSnapLastScrollY = state.scrollY
+    // DOM 没找到可见文字行：微信读书部分章节/模式把正文画到 canvas，
+    // DOM 文字层是 display:none 的渲染源（getClientRects 全空）。退回截屏找行。
+    if (!state.found || !Number.isFinite(state.lineTop)) {
+      const now = Date.now()
+      if (now - lineSnapPixelAt < 600) return
+      lineSnapPixelAt = now
+      const px = await measureLineByPixels(el, state.viewport, 0, 0)
+      if (!px) {
         noteLineSnap(
-          `pixel ok line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands} top=${px.topPx} overlay=${first.overlayTop || 0}/${first.overlayBottom || 0}`
+          `no line y=${state.scrollY.toFixed(1)} vh=${state.viewport} roots=${state.roots ?? 0} scanned=${state.scanned ?? 0} rects=${state.rects ?? 0} canvas=${state.canvas || '-'} rej=${state.rej || '-'} first=${state.first || '-'} scroller=${state.scroller || '?'}`
         )
-        if (wantFit) {
-          await fitViewportToLines(
-            px.linePitch,
-            first.viewport,
-            (first.overlayTop || 0) + (first.overlayBottom || 0),
-            px.boundaries
-          )
-        }
         return
       }
-      if (lineSnapChaseStreak >= 4) {
-        lineSnapGuardUntil = Date.now() + LINE_SNAP_GUARD_COOLDOWN
-        noteLineSnap('chase guard cooldown (pixel)', true)
-        return
-      }
-      const moved = await measureLine(el, px.delta)
-      if (moved && Math.abs(moved.scrollY - first.scrollY) > 0.5) {
-        lineSnapLastScrollY = moved.scrollY
-        lineSnapChaseStreak += 1
-        lineSnapExpectedY = moved.scrollY
-        lineFitDirty = true
+      if (Math.abs(px.delta) < 0.75) {
+        lineSnapSettledY = state.scrollY
         noteLineSnap(
-          `pixel scroll ${first.scrollY.toFixed(1)} -> ${moved.scrollY.toFixed(1)} d=${px.delta.toFixed(1)} line=${px.lineHeight.toFixed(1)} bands=${px.bands} top=${px.topPx}/${px.imgHeight}`,
-          true
+          `settled-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands}`
         )
-        // 吸附和凑整行一步到位：滚完立刻再截一次屏复核，确认贴齐就马上按行边界
-        // 把窗口高度凑成整行，不让半行先露出来等下一轮轮询再补。
-        // 没贴齐（滚动被钳住/取整）就不记 lineSnapPixelY，下一轮继续追。
-        const again = await measureLineByPixels(
-          el,
-          moved.viewport,
-          moved.overlayTop || 0,
-          moved.overlayBottom || 0
-        )
-        if (again && Math.abs(again.delta) < 1.2) {
-          lineSnapPixelY = moved.scrollY
-          lineSnapChaseStreak = 0
-          await fitViewportToLines(
-            again.linePitch,
-            moved.viewport,
-            (moved.overlayTop || 0) + (moved.overlayBottom || 0),
-            again.boundaries
-          )
-        }
+        return
+      }
+      if (state.scrollY === lineSnapSettledY) return
+      const delta = Math.max(-state.viewport, Math.min(px.delta, state.viewport))
+      const applied = await measureLine(el, delta)
+      const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
+      if (applied && moved) {
+        lineSnapLastScrollY = applied.scrollY
+        lineSnapSettledY = Number.NaN
       } else {
-        lineSnapPixelY = first.scrollY
-        noteLineSnap('pixel scroll blocked', true)
+        lineSnapSettledY = state.scrollY
       }
+      noteLineSnap(
+        `snap-px y=${state.scrollY.toFixed(1)} vh=${state.viewport} d=${delta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} top=${px.topPx}/${px.imgHeight} line=${px.lineHeight.toFixed(1)} pitch=${px.linePitch.toFixed(1)} bands=${px.bands} canvas=${state.canvas || '-'}`,
+        true
+      )
       return
     }
-    // 小条形态：窗口本身很矮（兼容网页自带顶栏占位的站点），或可视高度不超过约 2.2 行
-    const stripMode =
-      window.innerHeight <= LINE_SNAP_MAX_HEIGHT ||
-      first.viewport <= first.lineHeight * LINE_SNAP_MAX_RATIO
-    if (!stripMode) {
+    // 已贴齐（顶行顶边距视口顶部 <1px）：锁定位置停手，不再重复滚
+    if (isLineAligned(state)) {
+      lineSnapSettledY = state.scrollY
       noteLineSnap(
-        `gate: vh=${first.viewport.toFixed(1)} line=${first.lineHeight.toFixed(1)} win=${window.innerHeight}`
+        `settled y=${state.scrollY.toFixed(1)} top=${state.lineTop.toFixed(1)} line=${state.lineHeight.toFixed(1)} pitch=${state.linePitch.toFixed(1)} src=${state.source || '?'} say="${state.label || ''}"`
       )
-      lineSnapFailStreak = 0
-      lineSnapChaseStreak = 0
       return
+    }
+    // 位置没变且上次已贴齐：不用再动
+    if (state.scrollY === lineSnapSettledY) return
+    // 选离视口顶部最近的行边界：
+    // - 顶行完整但在下方（lineTop>0）：往下滚 lineTop 把它贴顶。
+    // - 顶行被切（lineTop<0）：切得少就回滚 -lineTop 露全；切得多就滚到下一行 nextTop。
+    // 单次位移限制在一个视口内。
+    let target = state.lineTop
+    if (state.lineTop < 0 && Number.isFinite(state.nextTop) && state.nextTop > 0) {
+      target = Math.abs(state.lineTop) <= Math.abs(state.nextTop) ? state.lineTop : state.nextTop
+    }
+    const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
+    const applied = await measureLine(el, delta)
+    const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
+    if (applied && moved) {
+      lineSnapLastScrollY = applied.scrollY
+      lineSnapSettledY = isLineAligned(applied) ? applied.scrollY : Number.NaN
+    } else {
+      // 滚不动（已在文档顶端/被页面钳制）：接受当前位置，避免每 400ms 空滚一次。
+      lineSnapSettledY = state.scrollY
     }
     noteLineSnap(
-      `m vh=${first.viewport.toFixed(1)} line=${first.lineHeight.toFixed(1)} pitch=${(first.linePitch || 0).toFixed(1)} top=${first.lineTop.toFixed(1)} y=${first.scrollY.toFixed(1)} win=${window.innerHeight} scroller=${first.scroller || '?'} overlay=${first.overlayTop.toFixed(1)}/${first.overlayBottom.toFixed(1)} say="${first.label || ''}"`
+      `snap y=${state.scrollY.toFixed(1)} top=${state.lineTop.toFixed(1)} next=${state.nextTop.toFixed(1)} d=${delta.toFixed(1)} -> ${applied?.scrollY.toFixed(1) ?? '?'} top2=${applied?.found ? applied.lineTop.toFixed(1) : 'none'} line=${state.lineHeight.toFixed(1)} pitch=${state.linePitch.toFixed(1)} roots=${state.roots ?? 0} scanned=${state.scanned ?? 0} rects=${state.rects ?? 0} src=${state.source || '?'} say="${state.label || ''}"`,
+      true
     )
-
-    // 把最靠上的文字行顶边贴到正文可用区顶部（只滚真实容器，不动窗口位置）
-    if (Math.abs(first.lineTop) > 0.75) {
-      if (lineSnapChaseStreak >= 4) {
-        lineSnapGuardUntil = Date.now() + LINE_SNAP_GUARD_COOLDOWN
-        noteLineSnap('chase guard cooldown (dom)', true)
-        return
-      }
-      // 单次吸附位移不允许超过一个视口高度：测量再离谱也不能一步滚过整章
-      const snapDelta = Math.max(-first.viewport, Math.min(first.lineTop, first.viewport))
-      // 滚动后的那次测量顺带收集新位置的行边界，滚完直接凑整行
-      const applied = await measureLine(el, snapDelta, true)
-      if (!applied) return
-      if (Math.abs(applied.scrollY - first.scrollY) < 0.5) {
-        // 滚不动一般是到了文档尽头（滚动被钳制），不算失败，下次继续尝试对齐
-        lineSnapFailStreak += 1
-        noteLineSnap(`scroll blocked x${lineSnapFailStreak}`, true)
-      } else {
-        lineSnapFailStreak = 0
-        lineSnapLastScrollY = applied.scrollY
-        lineSnapChaseStreak += 1
-        lineSnapExpectedY = applied.scrollY
-        noteLineSnap(
-          `scroll ${first.scrollY.toFixed(1)} -> ${applied.scrollY.toFixed(1)} d=${snapDelta.toFixed(1)} pitch=${(applied.linePitch || first.linePitch || 0).toFixed(1)} say="${first.label || ''}"`,
-          true
-        )
-        // 吸附和凑整行一步到位：顶行已贴齐就立刻按新位置的行边界把窗口高度凑成
-        // 整行，不让底部半行先露出来、等下一轮轮询（≥350ms）再补。
-        // 没贴齐（滚动被钳住/取整）则留给下一轮继续追，不在这里凑。
-        if (Math.abs(applied.lineTop) <= 0.75 && applied.linePitch) {
-          await fitViewportToLines(
-            applied.linePitch,
-            applied.viewport,
-            (applied.overlayTop || 0) + (applied.overlayBottom || 0),
-            applied.lines || []
-          )
-        } else {
-          lineFitDirty = true
-        }
-      }
-    } else {
-      lineSnapFailStreak = 0
-      lineSnapChaseStreak = 0
-      // 用真实行距 + 实测行边界凑整行；文字矩形高度只是字体内容盒，拿它算会露半行
-      if (wantFit) {
-        await fitViewportToLines(
-          first.linePitch || first.lineHeight,
-          first.viewport,
-          (first.overlayTop || 0) + (first.overlayBottom || 0),
-          first.lines || []
-        )
-      }
-    }
   } finally {
     lineSnapBusy = false
   }
@@ -1750,7 +1456,8 @@ async function refreshAutoScrollSpeed(): Promise<void> {
         el,
         dom?.viewport || window.innerHeight || 600,
         dom?.overlayTop || 0,
-        dom?.overlayBottom || 0
+        dom?.overlayBottom || 0,
+        dom?.cssPitch || 0
       )
       const pxPitch = px?.linePitch || px?.lineHeight || 0
       if (px && Number.isFinite(pxPitch) && pxPitch > 6 && pxPitch <= AUTO_SCROLL_MAX_LINE) {
@@ -1973,6 +1680,15 @@ function onCommand(command: WindowCommand): void {
     syncTextOnly()
   } else if (command === 'focus-web') {
     focusWebContent()
+  } else if (command === 'one-line-on') {
+    // 专注模式：收起工具条把整窗留给网页；窗口高度不变（混合 DPI 双屏下
+    // Windows 对无边框窗口有硬下限，压不成一行），只让贴顶吸附生效
+    oneLineModeActive = true
+    setToolbarVisible(false)
+  } else if (command === 'one-line-off') {
+    // 退出专注模式：恢复工具条
+    oneLineModeActive = false
+    setToolbarVisible(true)
   }
 }
 
@@ -2133,7 +1849,7 @@ function onVisibilityChange(): void {
 
 onMounted(() => {
   // 用于确认运行的是哪一版贴顶逻辑（dev 单实例锁可能让旧进程继续提供服务）
-  window.api.debugLog('[linesnap] boot v10 (stable snap + single fit, no resize while scrolling)')
+  window.api.debugLog('[linesnap] boot v12 (dom strict + pixel fallback, half-line aware)')
   disposeCommand = window.api.onCommand(onCommand)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)

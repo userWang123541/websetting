@@ -26,8 +26,11 @@ export interface WebpageSettingApi {
   /** target=web（默认）调整阅读窗口；target=panel 调整当前面板（软件）窗口 */
   resizeWindow(width: number, height: number, target?: 'web' | 'panel'): Promise<void>
   /** 按边缘方向增量缩放当前窗口（edge 含 n/s/e/w 组合，如 'ne'）。 */
-  resizeWindowBy(edge: string, dx: number, dy: number): Promise<void>
+  /** 返回调整后的实际窗口高度（DIP）；null 表示窗口已关闭或尺寸非法。
+   *  混合 DPI 双屏下 setBounds 可能被钳制，调用方需回读比对。 */
+  resizeWindowBy(edge: string, dx: number, dy: number): Promise<number | null>
   moveWindowBy(dx: number, dy: number): Promise<void>
+  /** 渲染层测出的一行文字高度回报主进程，用于一行模式设定窗口高度。 */
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   setOpacity(value: number): Promise<void>

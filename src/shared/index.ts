@@ -2,7 +2,15 @@ import { AUTH_IPC } from './auth'
 
 export type WindowKind = 'setting' | 'web' | 'account'
 export type ViewKind = Exclude<WindowKind, 'setting' | 'account'>
-export type WindowCommand = 'boss' | 'show' | 'toolbar' | 'show-toolbar' | 'focus-web' | 'show-home'
+export type WindowCommand =
+  | 'boss'
+  | 'show'
+  | 'toolbar'
+  | 'show-toolbar'
+  | 'focus-web'
+  | 'show-home'
+  | 'one-line-on'
+  | 'one-line-off'
 /** 首页/设置/我的共用的同一个面板窗口里的路由 */
 export type PanelPath = '/home' | '/setting' | '/account'
 
@@ -37,7 +45,7 @@ export interface AppSettings {
   textOnlyColor: string
   /** 纯文字模式的文字透明度（0-100） */
   textOnlyOpacity: number
-  /** 小条模式文字贴顶：滚动吸附 + 自动把可视高度收敛到整数行，底部不留半行 */
+  /** 一行模式（与文字贴顶吸附一体）：把阅读窗口压到一行、滚动吸附并按整行收敛 */
   lineSnap: boolean
   /** 自动播放：按行匀速自动滚动网页 */
   autoScroll: boolean
@@ -99,7 +107,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   textOnlyMode: 'removeBg',
   textOnlyColor: '#ffffff',
   textOnlyOpacity: 100,
-  lineSnap: true,
+  lineSnap: false,
   autoScroll: false,
   autoScrollSpeed: 1,
   opacity: 0.96,
@@ -113,7 +121,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   authPort: 18921,
   authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
-  settingsVersion: 14,
+  settingsVersion: 15,
   bounds: {}
 }
 

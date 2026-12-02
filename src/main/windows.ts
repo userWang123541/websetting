@@ -441,6 +441,11 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     backgroundColor: '#00000000',
     hasShadow: isPanel,
     resizable: true,
+    // 显式解除系统最小尺寸：Windows 对 frameless+transparent+resizable 窗口
+    // 仍会按窗口样式施加一个隐含最小高度（实测约 71px ≈ 两行），导致一行模式
+    // 的 setBounds({height:24}) 被系统钳回去。必须显式设为 0 才能真正压到一行。
+    minWidth: 0,
+    minHeight: 0,
     movable: true,
     skipTaskbar: !isPanel,
     // 面板窗口禁用最小化：透明窗口的系统最小化动画本身就是闪烁源，且这个工具
@@ -487,6 +492,13 @@ export function createWindow(kind: WindowKind): BrowserWindow {
           win.focus()
         }
       })
+      // 一行模式开关在重启前就是开的：subscribe 只在「变化」时触发，
+      // 启动不会触发，所以这里补一次进入。渲染层 onCommand 监听要等挂载后才注册，
+      // 延迟多补几次确保命令不丢。
+      if (!isPanel && getSettings().lineSnap) {
+        setTimeout(() => applyOneLineMode(true), 300)
+        setTimeout(() => applyOneLineMode(true), 900)
+      }
       console.log('[webpage-setting] 窗口已就绪:', kind)
     }
   })
@@ -521,7 +533,13 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   win.on('moved', () => scheduleSaveBounds(kind, win))
   win.on('resized', () => scheduleSaveBounds(kind, win))
   if (!isPanel) {
-    win.on('show', () => assertAlwaysOnTop(win))
+    win.on('show', () => {
+      assertAlwaysOnTop(win)
+      // webview guest 在窗口 hide/show 后会失去原生输入焦点（网页区点不动、
+      // 滚轮失效），任何显示路径都要补一次 guest focus；挂在 show 事件上
+      // 才能覆盖托盘/focusWindow 等不经过 showAll 的路径。
+      scheduleGuestRefocus(win)
+    })
     win.on('blur', () => onWebBlur(win))
   } else {
     // 任何方式拿到焦点（托盘、设置窗口键、任务栏图标）都要压过置顶的
@@ -643,6 +661,49 @@ export function hideAll(): void {
   })
 }
 
+/**
+ * 恢复网页区（webview guest）的原生输入焦点。
+ *
+ * 窗口 hide/show 之后，guest 的 RenderWidgetHost 会被撤销焦点，OS 的鼠标
+ * 点击与滚轮不再转发进 guest —— 表现就是「网页区点不动、滚不了，但工具栏
+ * 正常」。只在宿主 DOM 里 document.documentElement.focus() 不够，必须让
+ * guest webContents 自己 focus()，重新激活它的输入路由。
+ */
+function focusWebviewGuest(win: BrowserWindow): void {
+  if (win.isDestroyed() || !win.isVisible()) return
+  try {
+    win.webContents.focus()
+  } catch {
+    /* ignore */
+  }
+  try {
+    // 每次重新查找：微信读书站内跳转会换掉 guest webContents
+    const guest = webContents
+      .getAllWebContents()
+      .find(
+        (c) =>
+          !c.isDestroyed() &&
+          c.getType() === 'webview' &&
+          c.hostWebContents === win.webContents
+      )
+    guest?.focus()
+  } catch {
+    /* ignore */
+  }
+  // 渲染层把焦点交回网页文档（带滚动位置保护），键盘 ↑/↓ 也由网页接管
+  sendCommand('focus-web')
+}
+
+/**
+ * 显示窗口后分三次补 guest 焦点。快速连续 隐藏→显示、窗口初次创建时 guest
+ * 还没就绪、微信读书站内导航换 guest，单次调用都会漏。多条显示路径共用。
+ */
+function scheduleGuestRefocus(win: BrowserWindow): void {
+  for (const delay of [60, 350, 900]) {
+    setTimeout(() => focusWebviewGuest(win), delay)
+  }
+}
+
 export function showAll(): void {
   withHookSuspended(() => {
     const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
@@ -682,23 +743,13 @@ export function showAll(): void {
       console.log('[perf] showAll 总耗时', Date.now() - t0, 'ms')
     }
     // 关键：窗口 hide/show 之后 <webview> 的输入链路会断（表现为窗口内点击全部
-    // 无响应）。重新聚焦宿主 webContents 并让渲染层把焦点交给网页内容。
-    // 60ms 补一次、350ms 再补一次：快速连续 隐藏→显示 时单次恢复会漏。
-    const refocusWeb = (): void => {
-      for (const kind of VIEW_WINDOWS) {
-        const win = getWindow(kind)
-        if (win && win.isVisible()) {
-          try {
-            win.webContents.focus()
-          } catch {
-            /* ignore */
-          }
-        }
-      }
-      sendCommand('focus-web')
+    // 无响应）。必须让 guest webContents 自己 focus() 才能重新打通鼠标/滚轮路由，
+    // 只聚焦宿主 webContents 无效。每条 show 路径都会触发 show 事件去补焦点，
+    // 这里额外兜一次：窗口本来就可见（只是失焦）时不会触发 show 事件。
+    for (const kind of VIEW_WINDOWS) {
+      const win = getWindow(kind)
+      if (win?.isVisible()) scheduleGuestRefocus(win)
     }
-    setTimeout(refocusWeb, 60)
-    setTimeout(refocusWeb, 350)
     // 任务栏也是置顶窗口：显示瞬间它可能重新盖到上面（压在任务栏区域的窄条
     // 会「藏到任务栏下方」）。显示后补两次置顶，把窗口重新压回任务栏之上。
     const reassert = (): void => {
@@ -801,8 +852,9 @@ export function restoreFocus(movePointer = true): void {
     win.webContents.focus()
     // focus()/app.focus() 都会重插 z-order，最后再压一次置顶
     assertAlwaysOnTop(win)
-    // 让 webview 内容拿到键盘焦点，之后 ↑ / ↓ 由网页接管滚动
-    sendCommand('focus-web')
+    // 让 webview guest 拿到原生输入焦点（点击/滚轮），渲染层同时把焦点
+    // 交回网页文档（带滚动位置保护），之后 ↑ / ↓ 也由网页接管滚动
+    focusWebviewGuest(win)
     if (movePointer) movePointerToCenter(win)
   })
 }
@@ -814,6 +866,32 @@ export function toggleBoss(): void {
   if (visible && !bossHidden) hideAll()
   else if (!canOpenWindow('web')) focusWindow('account')
   else showAll()
+}
+
+/**
+ * 专注吸附模式：与「文字贴顶吸附」一体的开关（settings.lineSnap）。
+ * 开启时收起工具条、让网页占满窗口，并让渲染层只做贴顶吸附；关闭时展开工具条。
+ *
+ * 注意：早期版本试图把窗口压到"一行高"，但实测 Windows 在混合缩放双屏的
+ * 100% 副屏上对无边框窗口施加 71px 物理最小高度（主屏 200% 时是 36px），
+ * setBounds 到 24 会被静默钳回，且跨屏移动会触发尺寸翻倍换算 —— 代码层无法
+ * 可靠压成一行。因此这里不再改窗口高度，只负责工具条切换；窗口尺寸完全交给
+ * 用户拖拽和吸附的凑整行逻辑。
+ */
+export function applyOneLineMode(active: boolean): void {
+  const win = getWindow('web')
+  if (!win || win.isDestroyed()) return
+  withHookSuspended(() => {
+    if (!active) {
+      sendCommand('one-line-off')
+      logTrace('[one-line] 退出，展开工具条')
+      return
+    }
+    // 网页窗口可能被隐藏（用户从设置面板点开关），先显示
+    if (!win.isVisible()) showAll()
+    sendCommand('one-line-on')
+    logTrace('[one-line] 进入，收起工具条')
+  })
 }
 
 function applyOpacity(): void {
@@ -862,4 +940,6 @@ subscribe((next: AppSettings, prev: AppSettings) => {
   if (next.opacity !== prev.opacity || next.textOnly !== prev.textOnly) applyOpacity()
   if (next.alwaysOnTop !== prev.alwaysOnTop) applyAlwaysOnTop(next.alwaysOnTop)
   if (next.autoLaunch !== prev.autoLaunch) applyAutoLaunch(next.autoLaunch)
+  // 专注吸附模式与贴顶吸附共用 lineSnap 开关：开=收工具条并贴顶吸附，关=展开工具条
+  if (next.lineSnap !== prev.lineSnap) applyOneLineMode(next.lineSnap)
 })

@@ -110,10 +110,11 @@ function sanitize(raw: unknown): AppSettings {
   }
   // 点击窗口外自动隐藏：老配置没有该字段时沿用默认值
   if (typeof source.hideOnBlur !== 'boolean') next.hideOnBlur = true
-  // 整行显示（文字贴顶）默认开启：旧配置可能被关掉，升级后先恢复默认开启；
-  // 这是一次性迁移，之后用户仍可自行关闭。
-  if (version < 14) next.lineSnap = true
-  next.settingsVersion = 14
+  // v15：lineSnap 语义从「文字贴顶吸附」升级为「一行模式」总开关（压窗口+吸附一体）。
+  // 旧配置里它是默认开启的贴顶吸附，直接沿会让老用户一启动就变成一行窗口，
+  // 因此一次性重置为关闭，之后由用户自行开启。
+  if (version < 15) next.lineSnap = false
+  next.settingsVersion = 15
   return next
 }
 
