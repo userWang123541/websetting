@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { getSettings, setSettings } from './settings'
 import { logTrace } from './mousehook'
-import { clampOpacity, getWindow, applyOneLineHeight, openPanel, openWindow } from './windows'
+import { clampOpacity, getWindow, applyOneLineHeight, hideAll, openPanel, openWindow, recordManualOneLineHeight, requestAppQuit } from './windows'
 import { IPC } from '../shared'
 import type { AppSettings, PanelPath, WindowKind } from '../shared'
 import { wereadLoggedIn, wereadLogout } from './weread'
@@ -69,15 +69,8 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close') => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return
-    if (action === 'hide') win.hide()
-    else if (getSettings().closeAction === 'quit') {
-      // 关闭按钮行为=退出应用：整个软件退出，所有窗口（含阅读窗口）随之关闭
-      app.quit()
-    } else {
-      // 默认隐藏到托盘：软件退到后台保留登录态与阅读进度，托盘可唤回。
-      // 对所有窗口统一生效——这是软件级行为，不是某个窗口自己的行为。
-      win.hide()
-    }
+    if (action === 'hide') hideAll()
+    else if (action === 'close') void requestAppQuit(win)
   })
   ipcMain.handle(IPC.windowResize, (event, width: number, height: number, target?: 'web' | 'panel') => {
     // target=panel：调整当前设置页所在的面板窗口（软件窗口尺寸）；
@@ -106,6 +99,9 @@ export function registerIpc(): void {
     const x = edge.includes('w') ? b.x + sx : b.x
     const y = edge.includes('n') ? b.y + sy : b.y
     win.setBounds({ x, y, width, height })
+    if ((edge.includes('n') || edge.includes('s')) && win.getBounds().height !== b.height) {
+      recordManualOneLineHeight(win)
+    }
     // 返回实际高度：混合 DPI 双屏下 Windows 可能钳制 setBounds（实测副屏
     // 100% 时窗口被钉在 71px），渲染层据此判断"调不动"并改用滚动对齐，
     // 否则会一直以为调成功、反复凑整行，底部永远露半行。

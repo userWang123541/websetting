@@ -24,8 +24,8 @@ const showTabs = computed(() => auth.is_login && active.value !== 'web')
 async function navigate(key: NavKey): Promise<void> {
   if (!auth.is_login && key !== 'account') return
   if (key === active.value) return
-  // 首页/设置/我的永远在同一个面板窗口里切路由，不新建窗口
-  await window.api.panelNavigate(`/${key}`)
+  // 底部导航就在当前面板内，直接切路由，避免等待主进程回传路由事件
+  await router.replace(`/${key}`)
 }
 
 let disposePanelRoute: (() => void) | null = null

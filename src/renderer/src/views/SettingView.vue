@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { flash, settings, status, updateSettings } from '../store'
 import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
 import type { AppSettings } from '../shared'
@@ -25,14 +25,13 @@ function toggle(key: keyof AppSettings): void {
 }
 
 // ---------- 分类入口（仿墨鱼阅读：列表卡片，点击进入详情页） ----------
-type SectionKey = 'shortcut' | 'reading' | 'window' | 'size' | 'general'
+type SectionKey = 'shortcut' | 'reading' | 'window' | 'general'
 
 const sections: Array<{ key: SectionKey; icon: string; title: string; desc: string }> = [
   { key: 'shortcut', icon: 'keyboard', title: '快捷键', desc: '老板键、设置与工具条等全局快捷键' },
   { key: 'reading', icon: 'sliders', title: '阅读设置', desc: '自动播放、去背景与网页缩放' },
   { key: 'window', icon: 'window', title: '网页窗口', desc: '透明度、置顶与点击外隐藏' },
-  { key: 'size', icon: 'size', title: '默认窗口尺寸', desc: '软件窗口与网页窗口的默认大小' },
-  { key: 'general', icon: 'set', title: '通用', desc: '开机启动、历史记录与关闭按钮行为' }
+  { key: 'general', icon: 'set', title: '通用', desc: '开机启动与历史记录' }
 ]
 
 const active = ref<SectionKey | null>(null)
@@ -104,59 +103,14 @@ function onKeydown(event: KeyboardEvent): void {
   flash(`快捷键已更新：${accelerator}`)
 }
 
-// ---------- 默认窗口尺寸：网页窗口 ----------
-const webSize = reactive({ width: 1000, height: 700 })
-
-function syncWebSize(): void {
-  const saved = settings.bounds?.web
-  if (!saved) return
-  webSize.width = saved.width
-  // 整行模式下，保存的 height 是「进入模式前的普通高度」，窗口真实高度是
-  // 实测行高 oneLineHeight。设置页要显示当前实际尺寸，不能拿普通高度冒充。
-  const oneLine = saved.oneLineHeight
-  webSize.height =
-    settings.lineSnap && typeof oneLine === 'number' && oneLine >= 16 && oneLine <= 160
-      ? oneLine
-      : saved.height
-}
-
-watch(() => settings.bounds?.web, syncWebSize, { deep: true })
-// 开关切换本身不改变保存的 bounds，但要立刻刷新显示口径
-watch(() => settings.lineSnap, syncWebSize)
-
-function applyWebSize(): void {
-  const width = Math.max(1, Math.round(Number(webSize.width) || 1))
-  // 整行模式高度由网页行距决定：应用宽度时只用当前行高，避免把进入前的
-  // 普通高度重新写回窗口、把一行窗口撑高。
-  const oneLine = settings.bounds?.web?.oneLineHeight
-  const height =
-    settings.lineSnap && typeof oneLine === 'number' && oneLine >= 16 && oneLine <= 160
-      ? oneLine
-      : Math.max(1, Math.round(Number(webSize.height) || 1))
-  void window.api.resizeWindow(width, height, 'web')
-  flash(`网页窗口已设为 ${width} × ${height}`)
-}
-
-// ---------- 默认窗口尺寸：软件（面板）窗口 ----------
-const panelSize = reactive({ width: 500, height: 700 })
-
-function syncPanelSize(): void {
-  panelSize.width = Math.round(window.innerWidth)
-  panelSize.height = Math.round(window.innerHeight)
-}
-
-function applyPanelSize(): void {
-  // 面板窗口太窄会被压缩得没法用，防御一个下限
-  const width = Math.max(320, Math.round(Number(panelSize.width) || 320))
-  const height = Math.max(240, Math.round(Number(panelSize.height) || 240))
-  void window.api.resizeWindow(width, height, 'panel')
-  flash(`软件窗口已设为 ${width} × ${height}`)
-}
-
 // ---------- 通用 ----------
 function reset(): void {
   void updateSettings({ ...DEFAULT_SETTINGS })
   flash('已恢复默认设置')
+}
+
+function hide(): void {
+  void window.api.windowControl('hide')
 }
 
 function close(): void {
@@ -165,18 +119,10 @@ function close(): void {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown, true)
-  window.addEventListener('resize', onPanelResize)
-  syncWebSize()
-  syncPanelSize()
 })
-
-function onPanelResize(): void {
-  syncPanelSize()
-}
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown, true)
-  window.removeEventListener('resize', onPanelResize)
 })
 </script>
 
@@ -197,7 +143,6 @@ onUnmounted(() => {
       <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" /><path d="M11 12l8-8M17 6l2 2" /></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 13.5h.01M16.5 13.5h.01M9 13.5h6" /></symbol>
       <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 4v7M5 15v5M12 4v3M12 11v9M19 4v11M19 19v1" /><circle cx="5" cy="13" r="2" /><circle cx="12" cy="9" r="2" /><circle cx="19" cy="17" r="2" /></symbol>
-      <symbol id="i-size" viewBox="0 0 24 24"><path d="M4 4h7M4 4v7M20 20h-7M20 20v-7" /><rect x="4" y="4" width="16" height="16" rx="2" opacity="0.25" /></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></symbol>
     </svg>
@@ -215,7 +160,8 @@ onUnmounted(() => {
       </button>
       <span class="head-label">{{ active ? activeTitle : '设置' }}</span>
       <span class="head-spacer" />
-      <button class="icon-btn close no-drag" type="button" title="收起窗口" aria-label="收起窗口" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
     </header>
 
     <main class="content settings-content">
@@ -320,7 +266,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="rd-row">
-              <span class="rd-row-label">专注模式 · 整行吸附<small>与「网页窗口 → 专注模式」是同一个开关。开启后收起工具条，停止滚动时对齐顶行，并隐藏底部显示不全的行（窗口高度由你拖拽决定）</small></span>
+              <span class="rd-row-label">单行专注<small>窗口自动适配一行文字；停止滚动后平滑贴齐顶行</small></span>
               <button class="switch" :class="{ on: settings.lineSnap }" role="switch" :aria-checked="settings.lineSnap" type="button" @click="toggle('lineSnap')" />
             </div>
           </div>
@@ -330,7 +276,7 @@ onUnmounted(() => {
       <!-- 窗口 -->
       <template v-else-if="active === 'window'">
         <section class="set-group">
-          <p class="set-group-hint">控制窗口的显隐、透明度与关闭行为</p>
+          <p class="set-group-hint">拖动窗口边缘即可调整大小，软件会记住；这里设置透明度、置顶与自动收起</p>
           <div class="set-card">
             <div class="set-row stack">
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window" /></svg></span>
@@ -359,49 +305,6 @@ onUnmounted(() => {
               </div>
               <button class="switch" :class="{ on: settings.hideOnBlur }" role="switch" :aria-checked="settings.hideOnBlur" type="button" @click="toggle('hideOnBlur')" />
             </div>
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">专注模式 · 整行吸附</div>
-                <div class="set-desc">收起工具条，停止滚动时对齐顶行并隐藏底部残行；关闭即展开工具条</div>
-              </div>
-              <button class="switch" :class="{ on: settings.lineSnap }" role="switch" :aria-checked="settings.lineSnap" type="button" @click="toggle('lineSnap')" />
-            </div>
-          </div>
-        </section>
-      </template>
-
-      <!-- 默认窗口尺寸 -->
-      <template v-else-if="active === 'size'">
-        <section class="set-group">
-          <p class="set-group-hint">保存后即作为下次启动的默认尺寸，也可直接拖动窗口边缘</p>
-          <div class="set-card">
-            <div class="set-row stack">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-book" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">网页窗口尺寸</div>
-                <div class="set-desc">阅读网页用的窗口<span v-if="settings.lineSnap"> · 整行模式下高度由行距决定</span></div>
-              </div>
-              <div class="size-control">
-                <input v-model.number="webSize.width" type="number" min="1" aria-label="网页窗口宽度" />
-                <span>×</span>
-                <input v-model.number="webSize.height" type="number" min="1" :disabled="settings.lineSnap" :title="settings.lineSnap ? '整行模式下高度由网页行距自动决定' : '网页窗口高度'" aria-label="网页窗口高度" />
-                <button class="btn small" type="button" @click="applyWebSize">应用</button>
-              </div>
-            </div>
-            <div class="set-row stack">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">软件窗口尺寸</div>
-                <div class="set-desc">首页/设置所在的面板窗口</div>
-              </div>
-              <div class="size-control">
-                <input v-model.number="panelSize.width" type="number" min="320" aria-label="软件窗口宽度" />
-                <span>×</span>
-                <input v-model.number="panelSize.height" type="number" min="240" aria-label="软件窗口高度" />
-                <button class="btn small" type="button" @click="applyPanelSize">应用</button>
-              </div>
-            </div>
           </div>
         </section>
       </template>
@@ -419,21 +322,10 @@ onUnmounted(() => {
               <button class="switch" :class="{ on: settings.autoLaunch }" role="switch" :aria-checked="settings.autoLaunch" type="button" @click="toggle('autoLaunch')" />
             </div>
             <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-power" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">关闭按钮行为</div>
-                <div class="set-desc">点击关闭按钮后软件的行为；退出应用时阅读窗口一并退出</div>
-              </div>
-              <div class="seg" aria-label="关闭按钮行为">
-                <button :class="{ on: settings.closeAction === 'hide' }" type="button" @click="set('closeAction', 'hide')">隐藏到托盘</button>
-                <button :class="{ on: settings.closeAction === 'quit' }" type="button" @click="set('closeAction', 'quit')">退出应用</button>
-              </div>
-            </div>
-            <div class="set-row">
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye" /></svg></span>
               <div class="set-copy">
                 <div class="set-title">显示历史记录</div>
-                <div class="set-desc">首页「最近」区展示最近阅读的记录</div>
+                <div class="set-desc">首页「继续阅读」区展示最近打开的记录</div>
               </div>
               <button class="switch" :class="{ on: settings.showHistory }" role="switch" :aria-checked="settings.showHistory" type="button" @click="toggle('showHistory')" />
             </div>

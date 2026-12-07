@@ -18,8 +18,10 @@ export interface WindowBounds {
   y: number
   width: number
   height: number
-  /** 一行模式实测行高：下次启动可直接以一行高度打开，不必等网页测完再缩 */
+  /** 单行专注窗口高度：自动测得或由用户手动调整 */
   oneLineHeight?: number
+  /** 手动调整后不再用自动行高覆盖 */
+  oneLineHeightManual?: boolean
 }
 
 /** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
@@ -54,8 +56,6 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
-  /** 软件级关闭按钮行为：hide=隐藏到托盘（软件仍在后台，托盘可唤回），quit=退出整个应用（所有窗口随之关闭） */
-  closeAction: 'hide' | 'quit'
   /** 首页是否显示「最近」阅读历史记录 */
   showHistory: boolean
   /** 本地用户服务端口；改地址后需重启应用 */
@@ -105,7 +105,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
-  closeAction: 'hide',
   showHistory: true,
   authPort: 18921,
   authAutoStart: true,

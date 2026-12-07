@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import WindowChrome from '../components/WindowChrome.vue'
 import { settings, updateSettings } from '../store'
-import { MOBILE_UA, OPACITY_MAX, OPACITY_MIN } from '../shared'
+import { MOBILE_UA } from '../shared'
 import type { WindowCommand } from '../shared'
 
 interface WebviewElement extends HTMLElement {
@@ -657,14 +657,6 @@ function applyZoom(factor: number = settings.webZoom): void {
   }
 }
 
-function onZoomInput(event: Event): void {
-  const value = Math.min(5, Math.max(0.1, Number((event.target as HTMLInputElement).value)))
-  updateSettings({ webZoom: value })
-  // 用滑块的新值直接应用，不等 updateSettings 的 IPC 往返结果，拖动即时生效
-  applyZoom(value)
-  scheduleLineSnap(400)
-}
-
 /**
  * 整行吸附：滚动对齐顶部，按末行边界裁掉底部残行。
  *
@@ -675,7 +667,7 @@ function onZoomInput(event: Event): void {
  * - 顶行被切掉一半时 rect.top 是负数，这是有效结果：lineTop<0 表示要往回滚露出整行，
  *   不能再当成“没找到行”。
  * - 排除 fixed/sticky 悬浮 UI 与已知微信读书工具栏，避免把顶栏文字当正文。
- * - 滚动前把 scroll-behavior 设为 auto，保证滚完立刻测到新位置。
+ * - 测量不修改网页滚动样式；吸附位移由浏览器平滑完成。
  */
 
 const LINE_SNAP_POLL_MS = 400
@@ -706,16 +698,10 @@ interface LineInfo {
  * delta 非空时先滚动再测量。lineTop 是顶行顶边相对视口顶部的位置，负数表示顶行被切了一半。
  */
 const DOM_LINE_SCRIPT = `
-(function (delta) {
+(function (delta, smooth) {
   var vh = window.innerHeight || 0;
   var vw = window.innerWidth || 0;
   if (!vh) return null;
-
-  // 关掉 CSS 平滑滚动：scrollTop / scrollTo 必须立即生效，否则滚完马上测量读到的是旧位置。
-  try {
-    if (document.documentElement) document.documentElement.style.scrollBehavior = 'auto';
-    if (document.body) document.body.style.scrollBehavior = 'auto';
-  } catch (e) {}
 
   var G = window.__webpageSettingSnap;
   if (!G) G = window.__webpageSettingSnap = {};
@@ -757,10 +743,11 @@ const DOM_LINE_SCRIPT = `
   function scrollToY(top) {
     top = Math.max(0, top);
     if (isDocScroller(scroller)) {
-      try { window.scrollTo({ top: top, left: window.scrollX || 0, behavior: 'instant' }); }
+      try { window.scrollTo({ top: top, left: window.scrollX || 0, behavior: smooth ? 'smooth' : 'instant' }); }
       catch (e) { window.scrollTo(window.scrollX || 0, top); }
     } else {
-      scroller.scrollTop = top;
+      if (smooth && scroller.scrollTo) scroller.scrollTo({ top: top, behavior: 'smooth' });
+      else scroller.scrollTop = top;
     }
   }
 
@@ -1024,7 +1011,7 @@ const DOM_LINE_SCRIPT = `
     rej: 'h' + rejHidden + ' u' + rejUi + ' p' + rejPrune + ' e' + rejEmpty,
     first: firstInfo
   };
-})(__DELTA__)
+})(__DELTA__, __SMOOTH__)
 `
 
 let lineSnapPoll: number | null = null
@@ -1033,6 +1020,8 @@ let lineSnapBusy = false
 let lineSnapLastScrollY = Number.NaN
 /** 已贴齐的滚动位置：同一位置不再重复测量/滚动 */
 let lineSnapSettledY = Number.NaN
+let lineSnapMovingUntil = 0
+let lineSnapMotionOriginY = Number.NaN
 /** 只裁剪表面，不缩小 webview 视口，否则网页会重新排版并改变行边界。 */
 const lineSnapBottomCrop = ref(0)
 /** 截屏兜底的最小间隔：DOM 找不到行时不必每 400ms 截一次图 */
@@ -1044,6 +1033,9 @@ function resetLineSnapState(): void {
   lineSnapLastScrollY = Number.NaN
   lineSnapSettledY = Number.NaN
   lineSnapBusy = false
+  lineSnapMovingUntil = 0
+  lineSnapMotionOriginY = Number.NaN
+  lineSnapBottomCrop.value = 0
   lineFitDirty = true
 }
 
@@ -1059,10 +1051,13 @@ function noteLineSnap(message: string, force = false): void {
 /** 读页面状态；delta 非空时先滚动再读。 */
 async function measureLine(
   el: WebviewElement,
-  delta: number | null
+  delta: number | null,
+  smooth = false
 ): Promise<LineInfo | null> {
   try {
-    const code = DOM_LINE_SCRIPT.replace('__DELTA__', delta === null ? 'null' : delta.toFixed(2))
+    const code = DOM_LINE_SCRIPT
+      .replace('__DELTA__', delta === null ? 'null' : delta.toFixed(2))
+      .replace('__SMOOTH__', String(smooth))
     const out = (await el.executeJavaScript(code)) as LineInfo | null
     if (!out || !Number.isFinite(out.viewport) || out.viewport <= 0) return null
     if (!Number.isFinite(out.cssPitch) || out.cssPitch <= 0) {
@@ -1335,6 +1330,7 @@ function isLineAligned(state: LineInfo): boolean {
 async function runLineSnap(): Promise<void> {
   if (lineSnapBusy) return
   if (settings.autoScroll || !settings.lineSnap) return
+  if (Date.now() < lineSnapMovingUntil) return
   if (document.visibilityState !== 'visible') return
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
@@ -1347,7 +1343,14 @@ async function runLineSnap(): Promise<void> {
   try {
     const state = await measureLine(el, null)
     if (!state) return
-    if (state.found) lineSnapBottomCrop.value = state.bottomCrop
+    if (Number.isFinite(lineSnapMotionOriginY)) {
+      const stoppedAtOrigin = Math.abs(state.scrollY - lineSnapMotionOriginY) < 0.5
+      lineSnapMotionOriginY = Number.NaN
+      if (stoppedAtOrigin) {
+        lineSnapSettledY = state.scrollY
+        return
+      }
+    }
     // 用户正在滚：记下位置，等停稳（DOM / 截屏两条路共用）
     if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5) {
       lineSnapLastScrollY = state.scrollY
@@ -1368,27 +1371,25 @@ async function runLineSnap(): Promise<void> {
 
         return
       }
-      lineSnapBottomCrop.value = px.bottomCrop
       if (Math.abs(px.delta) < 0.75) {
+        lineSnapBottomCrop.value = px.bottomCrop
         lineSnapSettledY = state.scrollY
 
         return
       }
       if (state.scrollY === lineSnapSettledY) return
       const delta = Math.max(-state.viewport, Math.min(px.delta, state.viewport))
-      const applied = await measureLine(el, delta)
-      const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
-      if (applied && moved) {
-        lineSnapLastScrollY = applied.scrollY
-        lineSnapSettledY = Number.NaN
-      } else {
-        lineSnapSettledY = state.scrollY
-      }
+      lineSnapMovingUntil = Date.now() + 450
+      lineSnapMotionOriginY = state.scrollY
+      await measureLine(el, delta, true)
+      lineSnapLastScrollY = Number.NaN
+      lineSnapSettledY = Number.NaN
 
       return
     }
     // 已贴齐（顶行顶边距视口顶部 <1px）：锁定位置停手，不再重复滚
     if (isLineAligned(state)) {
+      lineSnapBottomCrop.value = state.bottomCrop
       lineSnapSettledY = state.scrollY
 
       return
@@ -1404,16 +1405,11 @@ async function runLineSnap(): Promise<void> {
       target = Math.abs(state.lineTop) <= Math.abs(state.nextTop) ? state.lineTop : state.nextTop
     }
     const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
-    const applied = await measureLine(el, delta)
-    if (applied?.found) lineSnapBottomCrop.value = applied.bottomCrop
-    const moved = !!applied && Math.abs(applied.scrollY - state.scrollY) > 0.5
-    if (applied && moved) {
-      lineSnapLastScrollY = applied.scrollY
-      lineSnapSettledY = isLineAligned(applied) ? applied.scrollY : Number.NaN
-    } else {
-      // 滚不动（已在文档顶端/被页面钳制）：接受当前位置，避免每 400ms 空滚一次。
-      lineSnapSettledY = state.scrollY
-    }
+    lineSnapMovingUntil = Date.now() + 450
+    lineSnapMotionOriginY = state.scrollY
+    await measureLine(el, delta, true)
+    lineSnapLastScrollY = Number.NaN
+    lineSnapSettledY = Number.NaN
 
   } finally {
     lineSnapBusy = false
@@ -1539,35 +1535,17 @@ function stopAutoScrollPolling(): void {
   }
 }
 
-/** 即时反馈不写盘，持久化交给 updateSettings。 */
-function onOpacityInput(event: Event): void {
-  const value = Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, Number((event.target as HTMLInputElement).value)))
-  window.api.setOpacity(value)
-  updateSettings({ opacity: value })
+function toggleLineSnap(): void {
+  void updateSettings({ lineSnap: !settings.lineSnap })
 }
 
-function onUaChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value === 'mobile' ? 'mobile' : 'desktop'
-  updateSettings({ userAgent: value })
-}
-
-/** 工具条上的去背景开关。 */
-function toggleTextOnly(): void {
-  updateSettings({ textOnly: !settings.textOnly })
-}
-
-function onTextOnlyColorInput(event: Event): void {
-  updateSettings({ textOnlyColor: (event.target as HTMLInputElement).value })
-}
-
-function onTextOnlyOpacityInput(event: Event): void {
-  const value = Math.min(100, Math.max(0, Number((event.target as HTMLInputElement).value)))
-  updateSettings({ textOnlyOpacity: value })
+function toggleAutoScroll(): void {
+  void updateSettings({ autoScroll: !settings.autoScroll })
 }
 
 const HISTORY_KEY = 'webpage-setting-history'
 
-/** 阅读窗口每打开一个网页就记一条历史，供首页「最近」展示（与首页同源共享 localStorage）。 */
+/** 阅读窗口与首页共享同源存储，导航时更新「继续阅读」记录。 */
 function recordHistory(url: string): void {
   if (!/^https?:\/\//i.test(url)) return
   type Item = { url: string; name: string; time: number; customName?: boolean }
@@ -1960,46 +1938,17 @@ onUnmounted(() => {
               </svg>
             </button>
           </template>
+          <template #actions>
+            <div class="chrome-control">
+              <span>单行专注</span>
+              <button class="switch" :class="{ on: settings.lineSnap }" type="button" role="switch" :aria-checked="settings.lineSnap" aria-label="单行专注" @click="toggleLineSnap" />
+            </div>
+            <div class="chrome-control">
+              <span>自动滚动</span>
+              <button class="switch" :class="{ on: settings.autoScroll }" type="button" role="switch" :aria-checked="settings.autoScroll" aria-label="自动滚动" @click="toggleAutoScroll" />
+            </div>
+          </template>
         </WindowChrome>
-
-        <div class="toolbar-scroll">
-          <!-- 地址/前进后退栏已移除：只保留设置行，网址在设置窗口里配置 -->
-          <div class="toolbar-row no-drag">
-            <div class="toolbar-group">
-              <span class="toolbar-label">去背景</span>
-              <button class="switch" :class="{ on: settings.textOnly }" type="button" role="switch" :aria-checked="settings.textOnly" title="开启后隐藏网页背景，保留图片等内容" @click="toggleTextOnly" />
-              <template v-if="settings.textOnly">
-                <input type="color" :value="settings.textOnlyColor" title="字色" aria-label="字色" @input="onTextOnlyColorInput" />
-              </template>
-              <span class="toolbar-divider" />
-            </div>
-            <div v-if="settings.textOnly" class="toolbar-group">
-              <span class="toolbar-label">字透</span>
-              <input type="range" min="0" max="100" step="1" :value="settings.textOnlyOpacity" title="文字透明度" aria-label="文字透明度" @input="onTextOnlyOpacityInput" />
-              <span class="toolbar-number">{{ settings.textOnlyOpacity }}%</span>
-              <span class="toolbar-divider" />
-            </div>
-            <div class="toolbar-group">
-              <span class="toolbar-label">窗透</span>
-              <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" title="窗口透明度" aria-label="窗口透明度" @input="onOpacityInput" />
-              <span class="toolbar-number">{{ Math.round(settings.opacity * 100) }}%</span>
-              <span class="toolbar-divider" />
-            </div>
-            <div class="toolbar-group">
-              <span class="toolbar-label">缩放</span>
-              <input type="range" min="0.1" max="5" step="0.05" :value="settings.webZoom" title="网页缩放" aria-label="网页缩放" @input="onZoomInput" />
-              <span class="toolbar-number">{{ Math.round(settings.webZoom * 100) }}%</span>
-              <span class="toolbar-divider" />
-            </div>
-            <div class="toolbar-group">
-              <span class="toolbar-label">UA</span>
-              <select :value="settings.userAgent" aria-label="用户代理" @change="onUaChange">
-                <option value="desktop">桌面版</option>
-                <option value="mobile">移动版</option>
-              </select>
-            </div>
-          </div>
-        </div>
       </div>
     </Transition>
 
@@ -2024,9 +1973,10 @@ onUnmounted(() => {
         @did-start-loading="onStartLoading"
         @did-stop-loading="onStopLoading"
       />
-      <div v-if="loading && toolbarVisible" class="loading-pill">加载中…</div>
+      <div v-if="loading" class="loading-pill">加载中…</div>
       <div v-if="loadError" class="error-banner no-drag">
         <span class="error-copy">页面加载失败：{{ loadError }}</span>
+        <button class="btn small" type="button" @click="reload">重试</button>
         <button class="btn small" type="button" @click="dismissError">关闭</button>
       </div>
     </div>

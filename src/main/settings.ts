@@ -60,10 +60,6 @@ function sanitize(raw: unknown): AppSettings {
   ] as const) {
     if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
   }
-  // 阅读窗口关闭按钮行为：只接受 hide / quit，其余回退默认
-  if (next.closeAction !== 'hide' && next.closeAction !== 'quit') {
-    next.closeAction = DEFAULT_SETTINGS.closeAction
-  }
   for (const key of ['bossKey', 'focusKey', 'settingKey', 'toolbarKey'] as const) {
     if (typeof next[key] !== 'string') next[key] = DEFAULT_SETTINGS[key]
   }

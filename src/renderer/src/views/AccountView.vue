@@ -116,6 +116,10 @@ async function toggleServer(): Promise<void> {
   await refreshMeta()
 }
 
+function hide(): void {
+  void window.api.windowControl('hide')
+}
+
 function close(): void {
   void window.api.windowControl('close')
 }
@@ -145,12 +149,14 @@ onUnmounted(() => {
     <header v-if="auth.is_login" class="panel-head drag">
       <span class="head-label">我的</span>
       <span class="head-spacer" />
-      <button class="icon-btn close no-drag" type="button" title="收起窗口" aria-label="收起窗口" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
     </header>
 
     <header v-if="!auth.is_login" class="login-window-bar drag">
       <span class="head-spacer" />
-      <button class="icon-btn close no-drag" type="button" title="收起窗口" aria-label="收起窗口" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
     </header>
 
     <main v-if="!auth.is_login" class="login-page">

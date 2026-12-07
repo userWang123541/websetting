@@ -1,4 +1,4 @@
-import { app, BrowserWindow, powerMonitor, screen, shell, webContents } from 'electron'
+import { app, BrowserWindow, dialog, powerMonitor, screen, shell, webContents } from 'electron'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
@@ -25,13 +25,15 @@ const saveTimers = new Map<WindowKind, ReturnType<typeof setTimeout>>()
 const hiddenBounds = new Map<WindowKind, WindowBounds>()
 let bossHidden = false
 let quitting = false
+let quitConfirmationOpen = false
 let immuneUntil = 0
 let trayMenuOpen = false
 /** 一行模式进入前的阅读窗口高度：退出时还原，也不让一行高度写进用户保存尺寸。 */
 let oneLinePrevHeight: number | null = null
 let oneLineActive = false
-/** 当前生效的一行高度：显示/唤醒窗口时要重新压回这个值，不能被旧 bounds 还原盖掉。 */
+/** 当前专注模式高度：显示/唤醒窗口时要还原，不能被旧 bounds 覆盖。 */
 let oneLineTargetHeight: number | null = null
+let oneLineHeightManual = false
 
 /**
  * 登录门禁：窗口层统一拦截。未登录时所有主界面窗口（网页/设置）都会被
@@ -175,6 +177,26 @@ export function clampOpacity(value: number): number {
 
 export function setQuitting(value: boolean): void {
   quitting = value
+}
+
+export async function requestAppQuit(win: BrowserWindow): Promise<void> {
+  if (quitting || quitConfirmationOpen) return
+  quitConfirmationOpen = true
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: '退出系统',
+      message: '确定要退出系统吗？',
+      detail: '退出后将关闭所有窗口。',
+      buttons: ['取消', '退出系统'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    })
+    if (response === 1) app.quit()
+  } finally {
+    quitConfirmationOpen = false
+  }
 }
 
 export function getWindow(kind: WindowKind): BrowserWindow | undefined {
@@ -339,14 +361,14 @@ function initialBounds(kind: WindowKind): WindowBounds {
       // 用户手动拖得更高时保留其高度，拖矮过的值则提升回默认高度。
       height: kind === 'setting' ? Math.max(saved.height, base.height) : saved.height
     }
-    // 一行模式：用上次实测行高作为初始高度，启动即是单行窗口；
+    // 一行模式：用上次自动或手动确定的高度打开；
     // 正常高度仍保存在 saved.height 里，关掉开关时可还原。
     if (
       kind === 'web' &&
       getSettings().lineSnap &&
       typeof saved.oneLineHeight === 'number' &&
       saved.oneLineHeight >= 16 &&
-      saved.oneLineHeight <= 160
+      saved.oneLineHeight <= (saved.oneLineHeightManual ? 4000 : 160)
     ) {
       rect.height = saved.oneLineHeight
     }
@@ -417,24 +439,26 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
       // 找不到内容。网页设置窗口允许保存小条形态（用户会把它当底部悬浮条用）。
       const minW = kind === 'web' ? 80 : 320
       const minH = kind === 'web' ? 40 : 240
-      if (bounds.width < minW || bounds.height < minH) {
+      if (bounds.width < minW || (bounds.height < minH && !(kind === 'web' && oneLineActive))) {
         if (process.env.WEBPAGE_SETTING_CLICK_TRACE === '1') {
           console.log('[bounds] 尺寸过小不保存', kind, bounds.width, bounds.height)
         }
         return
       }
       const current = getSettings().bounds ?? {}
-      // 一行模式的高度由功能接管（通常只有 20~40px）。宽度/位置照常保存，
-      // 高度写回进入前的高度，否则关掉一行模式后窗口会永远是窄条。
+      // 专注模式单独保存当前高度；正常高度仍保留进入前的值，供关闭模式时还原。
       const saved =
         kind === 'web' && oneLineActive && oneLinePrevHeight !== null
           ? { ...bounds, height: oneLinePrevHeight }
           : bounds
-      // oneLineHeight 由 applyOneLineHeight 维护，不随 getBounds() 变化，单独保留
       const existing = current[kind]
       const merged =
-        kind === 'web' && existing?.oneLineHeight !== undefined
-          ? { ...saved, oneLineHeight: existing.oneLineHeight }
+        kind === 'web'
+          ? {
+              ...saved,
+              oneLineHeight: oneLineActive ? oneLineTargetHeight ?? existing?.oneLineHeight : existing?.oneLineHeight,
+              oneLineHeightManual: oneLineActive ? oneLineHeightManual : existing?.oneLineHeightManual
+            }
           : saved
       setSettings({ bounds: { ...current, [kind]: merged } })
     }, 400)
@@ -462,6 +486,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     title: WINDOW_LABEL[kind],
     icon: path.join(app.getAppPath(), 'resources/icon.png'),
     frame: false,
+    roundedCorners: isPanel,
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: isPanel,
@@ -473,9 +498,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     minHeight: 0,
     movable: true,
     skipTaskbar: !isPanel,
-    // 面板窗口禁用最小化：透明窗口的系统最小化动画本身就是闪烁源，且这个工具
-    // 的收起方式是「点关闭/点窗口外 → 隐藏到托盘」，最小化没有使用场景。
-    // 禁掉后点击任务栏按钮只会激活窗口，不会再触发最小化动画竞速。
+    // 系统最小化动画会使透明窗口闪烁；标题栏的「－」直接隐藏到托盘。
     minimizable: false,
     alwaysOnTop: !isPanel && settings.alwaysOnTop,
     // 去背景开启时窗口本身不压淡。注意透明窗口的透明度设成 1 会丢失
@@ -527,10 +550,9 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   })
 
   win.on('close', (event) => {
-    if (isPanel && !quitting) {
-      event.preventDefault()
-      win.hide()
-    }
+    if (quitting) return
+    event.preventDefault()
+    void requestAppQuit(win)
   })
 
   win.on('closed', () => {
@@ -724,7 +746,7 @@ export function showAll(): void {
   for (const kind of VIEW_WINDOWS) {
     // 未登录时不创建/显示浏览窗口（否则登录窗口会被错误的 bounds 挪位）
     if (!canOpenWindow(kind)) continue
-    // 窗口被关闭过（渲染层 windowControl('close') 等）时老板键也要能重新打开
+    // 阅读窗口被销毁后，老板键仍需能重新创建并打开它
     const win = getWindow(kind) ?? createWindow(kind)
     const wasVisible = win.isVisible()
     if (!wasVisible) {
@@ -889,6 +911,7 @@ export function applyOneLineMode(active: boolean): void {
   if (!active) {
     oneLineActive = false
     oneLineTargetHeight = null
+    oneLineHeightManual = false
     sendCommand('one-line-off')
     const restore = oneLinePrevHeight
     oneLinePrevHeight = null
@@ -905,11 +928,25 @@ export function applyOneLineMode(active: boolean): void {
   if (oneLinePrevHeight === null) {
     // 启动时窗口可能已按 oneLineHeight 以单行高度打开，不能用它当"原高度"
     const current = win.getBounds().height
-    const saved = getSettings().bounds?.web?.height
-    const h = current >= 40 ? current : saved && saved >= 40 ? saved : BASE.web.height
+    const savedBounds = getSettings().bounds?.web
+    const saved = savedBounds?.height
+    const openedAtFocusHeight =
+      savedBounds?.oneLineHeight !== undefined &&
+      Math.abs(current - savedBounds.oneLineHeight) <= 4
+    const h = openedAtFocusHeight && saved ? saved : current >= 40 ? current : saved && saved >= 40 ? saved : BASE.web.height
     oneLinePrevHeight = h <= 4000 ? h : BASE.web.height
   }
   oneLineActive = true
+  const savedFocus = getSettings().bounds?.web
+  oneLineHeightManual =
+    savedFocus?.oneLineHeightManual === true &&
+    typeof savedFocus.oneLineHeight === 'number' &&
+    savedFocus.oneLineHeight >= 16 &&
+    savedFocus.oneLineHeight <= 4000
+  if (oneLineHeightManual) {
+    oneLineTargetHeight = savedFocus!.oneLineHeight!
+    enforceOneLineHeight('web', win)
+  }
   sendCommand('one-line-on')
   logTrace(`[one-line] 进入，原高度 ${oneLinePrevHeight}，等待渲染层回报行高`)
 }
@@ -934,7 +971,7 @@ function enforceOneLineHeight(kind: WindowKind, win: BrowserWindow): void {
  */
 export function applyOneLineHeight(height: number): void {
   const win = getWindow('web')
-  if (!win || win.isDestroyed() || !oneLineActive || !Number.isFinite(height)) return
+  if (!win || win.isDestroyed() || !oneLineActive || oneLineHeightManual || !Number.isFinite(height)) return
   const target = Math.round(Math.min(160, Math.max(16, height)))
   oneLineTargetHeight = target
   // 记住实测行高：下次启动直接用这个高度打开，不再等网页测完再缩
@@ -949,7 +986,7 @@ export function applyOneLineHeight(height: number): void {
     if (hidden) hiddenBounds.set('web', { ...hidden, height: target })
   }
   const apply = (): void => {
-    if (win.isDestroyed() || !oneLineActive) return
+    if (win.isDestroyed() || !oneLineActive || oneLineHeightManual || oneLineTargetHeight !== target) return
     const bounds = win.getBounds()
     // 系统最小高度可能把 34 钳到 38：差 4px 内视作已贴合，不再反复 setBounds
     if (Math.abs(bounds.height - target) <= 4) return
@@ -959,11 +996,17 @@ export function applyOneLineHeight(height: number): void {
   apply()
   for (const delay of [120, 400]) {
     setTimeout(() => {
-      if (win.isDestroyed() || !oneLineActive) return
+      if (win.isDestroyed() || !oneLineActive || oneLineHeightManual || oneLineTargetHeight !== target) return
       if (Math.abs(win.getBounds().height - target) <= 4) return
       apply()
     }, delay)
   }
+}
+
+export function recordManualOneLineHeight(win: BrowserWindow): void {
+  if (!oneLineActive || win !== getWindow('web')) return
+  oneLineTargetHeight = win.getBounds().height
+  oneLineHeightManual = true
 }
 
 function applyOpacity(): void {

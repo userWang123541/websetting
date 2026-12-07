@@ -23,7 +23,6 @@ interface HistoryEntry {
 
 const homeInput = ref('')
 const editingSites = ref(false)
-/** 「最近」列表：直接读写历史记录，不再单独维护一个历史记录弹层 */
 const recentEntries = ref<HistoryEntry[]>([])
 const editingRecent = ref(false)
 const recentEditingUrl = ref<string | null>(null)
@@ -99,12 +98,33 @@ async function openHomeInput(): Promise<void> {
 }
 
 function removeMySite(index: number): void {
+  const removed = mySites.value[index]
+  if (!removed) return
   mySites.value.splice(index, 1)
   persistMySites()
+  undoAction.value = () => {
+    mySites.value.splice(index, 0, removed)
+    persistMySites()
+  }
+}
+
+const undoAction = ref<(() => void) | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+
+function offerUndo(): void {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = setTimeout(() => { undoAction.value = null }, 5000)
+}
+
+function undoRemove(): void {
+  undoAction.value?.()
+  undoAction.value = null
+  if (undoTimer) clearTimeout(undoTimer)
 }
 
 /* ── 添加站点弹窗：输入名称与网址，网址填好后自动搜索站点标题回填名称 ── */
 const addOpen = ref(false)
+const editingSiteIndex = ref<number | null>(null)
 const formName = ref('')
 const formUrl = ref('')
 const searching = ref(false)
@@ -119,6 +139,7 @@ function toSiteUrl(raw: string): string {
 }
 
 function openAddDialog(): void {
+  editingSiteIndex.value = null
   formName.value = ''
   formUrl.value = ''
   autoNamed.value = false
@@ -126,8 +147,20 @@ function openAddDialog(): void {
   addOpen.value = true
 }
 
+function openEditDialog(index: number): void {
+  const site = mySites.value[index]
+  if (!site) return
+  editingSiteIndex.value = index
+  formName.value = site.name
+  formUrl.value = site.url
+  autoNamed.value = false
+  searching.value = false
+  addOpen.value = true
+}
+
 function closeAddDialog(): void {
   addOpen.value = false
+  editingSiteIndex.value = null
   searchSeq += 1
   if (searchTimer) {
     clearTimeout(searchTimer)
@@ -181,9 +214,21 @@ async function confirmAddSite(): Promise<void> {
       name = url.slice(0, 20)
     }
   }
-  mySites.value = [...mySites.value, { name, url }]
+  if (editingSiteIndex.value !== null) {
+    mySites.value[editingSiteIndex.value] = { name, url }
+  } else {
+    mySites.value = [...mySites.value, { name, url }]
+  }
   persistMySites()
   closeAddDialog()
+}
+
+function deleteEditingSite(): void {
+  const index = editingSiteIndex.value
+  if (index === null) return
+  removeMySite(index)
+  closeAddDialog()
+  offerUndo()
 }
 
 function readHistory(): HistoryEntry[] {
@@ -209,8 +254,18 @@ function refreshRecent(): void {
 }
 
 function removeRecent(url: string): void {
+  const index = recentEntries.value.findIndex((item) => item.url === url)
+  const removed = recentEntries.value[index]
+  if (!removed) return
   persistHistory(recentEntries.value.filter((item) => item.url !== url))
   refreshRecent()
+  undoAction.value = () => {
+    const next = readHistory().filter((item) => item.url !== url)
+    next.splice(index, 0, removed)
+    persistHistory(next)
+    refreshRecent()
+  }
+  offerUndo()
 }
 
 function startRecentRename(item: HistoryEntry): void {
@@ -454,7 +509,7 @@ function onVisibilityChange(): void {
   }
 }
 
-/** 跨窗口 localStorage 变更：阅读窗口新记一条历史时即时同步到「最近」 */
+/** 阅读窗口与面板共享同源存储，跨窗口变更要即时同步。 */
 function onStorage(event: StorageEvent): void {
   if (event.key === HISTORY_KEY || event.key === null) refreshRecent()
 }
@@ -475,10 +530,15 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopPolling()
+  if (undoTimer) clearTimeout(undoTimer)
   offWereadState?.()
   window.removeEventListener('storage', onStorage)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
+
+function hide(): void {
+  void window.api.windowControl('hide')
+}
 
 function close(): void {
   void window.api.windowControl('close')
@@ -490,7 +550,8 @@ function close(): void {
     <header class="panel-head drag">
       <span class="head-label">首页</span>
       <span class="head-spacer" />
-      <button class="icon-btn close no-drag" type="button" title="收起窗口" aria-label="收起窗口" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
     </header>
 
     <main class="web-home home-v2 no-drag">
@@ -555,7 +616,6 @@ function close(): void {
           <div class="wx-entry-side">
             <button v-if="wereadLoggedIn" class="wx-logout" type="button" @click.stop="logoutWeread">退出</button>
             <button v-else class="wx-logout" type="button" @click.stop="openLogin">登录</button>
-            <button class="wx-action" type="button" @click.stop="onEntryClick">进入</button>
           </div>
         </div>
       </section>
@@ -565,38 +625,40 @@ function close(): void {
           <h3 class="home-sec-title">我的站点</h3>
           <div class="home-sec-acts">
             <button class="home-sec-act" type="button" @click="editingSites = !editingSites">
-              {{ editingSites ? '完成' : '编辑' }}
+              {{ editingSites ? '完成' : '管理' }}
             </button>
             <button class="home-sec-act" type="button" title="添加站点" aria-label="添加站点" @click="openAddDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             </button>
           </div>
         </div>
-        <div v-if="!mySites.length" class="home-empty">还没有站点，点右上角 ＋ 添加</div>
+        <div v-if="!mySites.length" class="home-empty">还没有常用站点，点右上角 ＋ 添加</div>
         <div v-else class="home-site-grid">
           <button
             v-for="(site, index) in mySites"
             :key="`${site.url}-${index}`"
             class="home-site-chip mine"
             type="button"
-            @click="editingSites ? removeMySite(index) : openReader(site.url)"
+            :aria-label="editingSites ? `编辑 ${site.name}` : `打开 ${site.name}`"
+            @click="editingSites ? openEditDialog(index) : openReader(site.url)"
           >
             {{ site.name }}
-            <span v-if="editingSites" class="home-site-del">×</span>
+            <span v-if="editingSites"> · 编辑</span>
           </button>
         </div>
       </section>
 
-      <section v-if="settings.showHistory && recentEntries.length" class="home-sec">
+      <section v-if="settings.showHistory" class="home-sec">
         <div class="home-sec-head">
-          <h3 class="home-sec-title">最近</h3>
+          <h3 class="home-sec-title">继续阅读</h3>
           <div class="home-sec-acts">
-            <button class="home-sec-act" type="button" @click="editingRecent = !editingRecent">
+            <button v-if="recentEntries.length" class="home-sec-act" type="button" @click="editingRecent = !editingRecent">
               {{ editingRecent ? '完成' : '编辑' }}
             </button>
           </div>
         </div>
-        <div class="recent-list">
+        <div v-if="!recentEntries.length" class="home-empty">还没有阅读记录，从上方打开一个网址即可开始</div>
+        <div v-else class="recent-list">
           <div v-for="item in recentEntries.slice(0, 10)" :key="item.url" class="recent-row">
             <div class="recent-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24">
@@ -638,7 +700,9 @@ function close(): void {
       </section>
     </main>
 
-    <!-- 添加站点弹窗：名称 + 网址，网址填好后自动搜索站点标题 -->
+    <div v-if="undoAction" class="toast undo-toast show">已删除 <button class="home-sec-act" type="button" @click="undoRemove">撤销</button></div>
+
+    <!-- 添加或编辑站点弹窗：名称 + 网址，网址填好后自动搜索站点标题 -->
     <!-- no-drag 只在弹窗打开时挂：常驻的全屏 no-drag 蒙层会让整个窗口拖不动 -->
     <div class="dialog-mask" :class="{ show: addOpen, 'no-drag': addOpen }" @click="closeAddDialog" />
     <section class="site-dialog" :class="{ show: addOpen, 'no-drag': addOpen }" :aria-hidden="!addOpen">
@@ -663,6 +727,7 @@ function close(): void {
           {{ searching ? '正在自动搜索站点信息…' : '输入网址后会自动搜索站点名称' }}
         </div>
         <div class="site-dialog-actions">
+          <button v-if="editingSiteIndex !== null" class="site-dialog-cancel" type="button" @click="deleteEditingSite">删除站点</button>
           <button class="site-dialog-cancel" type="button" @click="closeAddDialog">取消</button>
           <button
             class="site-dialog-ok"
@@ -670,7 +735,7 @@ function close(): void {
             :disabled="!toSiteUrl(formUrl)"
             @click="confirmAddSite"
           >
-            确认
+            {{ editingSiteIndex === null ? '添加' : '保存' }}
           </button>
         </div>
       </div>
