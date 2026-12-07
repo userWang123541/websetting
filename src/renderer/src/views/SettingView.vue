@@ -25,14 +25,13 @@ function toggle(key: keyof AppSettings): void {
 }
 
 // ---------- 分类入口（仿墨鱼阅读：列表卡片，点击进入详情页） ----------
-type SectionKey = 'shortcut' | 'reading' | 'window' | 'size' | 'background' | 'general'
+type SectionKey = 'shortcut' | 'reading' | 'window' | 'size' | 'general'
 
 const sections: Array<{ key: SectionKey; icon: string; title: string; desc: string }> = [
   { key: 'shortcut', icon: 'keyboard', title: '快捷键', desc: '老板键、设置与工具条等全局快捷键' },
-  { key: 'reading', icon: 'sliders', title: '阅读设置', desc: '自动播放、纯文字模式与网页缩放' },
+  { key: 'reading', icon: 'sliders', title: '阅读设置', desc: '自动播放、去背景与网页缩放' },
   { key: 'window', icon: 'window', title: '网页窗口', desc: '透明度、置顶与点击外隐藏' },
   { key: 'size', icon: 'size', title: '默认窗口尺寸', desc: '软件窗口与网页窗口的默认大小' },
-  { key: 'background', icon: 'palette', title: '背景色', desc: '软件界面与工具栏的主题配色' },
   { key: 'general', icon: 'set', title: '通用', desc: '开机启动、历史记录与关闭按钮行为' }
 ]
 
@@ -112,14 +111,28 @@ function syncWebSize(): void {
   const saved = settings.bounds?.web
   if (!saved) return
   webSize.width = saved.width
-  webSize.height = saved.height
+  // 整行模式下，保存的 height 是「进入模式前的普通高度」，窗口真实高度是
+  // 实测行高 oneLineHeight。设置页要显示当前实际尺寸，不能拿普通高度冒充。
+  const oneLine = saved.oneLineHeight
+  webSize.height =
+    settings.lineSnap && typeof oneLine === 'number' && oneLine >= 16 && oneLine <= 160
+      ? oneLine
+      : saved.height
 }
 
 watch(() => settings.bounds?.web, syncWebSize, { deep: true })
+// 开关切换本身不改变保存的 bounds，但要立刻刷新显示口径
+watch(() => settings.lineSnap, syncWebSize)
 
 function applyWebSize(): void {
   const width = Math.max(1, Math.round(Number(webSize.width) || 1))
-  const height = Math.max(1, Math.round(Number(webSize.height) || 1))
+  // 整行模式高度由网页行距决定：应用宽度时只用当前行高，避免把进入前的
+  // 普通高度重新写回窗口、把一行窗口撑高。
+  const oneLine = settings.bounds?.web?.oneLineHeight
+  const height =
+    settings.lineSnap && typeof oneLine === 'number' && oneLine >= 16 && oneLine <= 160
+      ? oneLine
+      : Math.max(1, Math.round(Number(webSize.height) || 1))
   void window.api.resizeWindow(width, height, 'web')
   flash(`网页窗口已设为 ${width} × ${height}`)
 }
@@ -138,24 +151,6 @@ function applyPanelSize(): void {
   const height = Math.max(240, Math.round(Number(panelSize.height) || 240))
   void window.api.resizeWindow(width, height, 'panel')
   flash(`软件窗口已设为 ${width} × ${height}`)
-}
-
-// ---------- 背景色 ----------
-const BG_PRESETS = [
-  { name: '薰衣草', from: '#d9d4f1', to: '#f3e2ee' },
-  { name: '薄荷', from: '#d7f0e4', to: '#eafaf0' },
-  { name: '蜜桃', from: '#fbe3d7', to: '#fdeee2' },
-  { name: '天空', from: '#d7e8f7', to: '#e8f4fc' },
-  { name: '奶油', from: '#f7ecd9', to: '#fdf6e8' }
-]
-
-const activePreset = computed(
-  () => BG_PRESETS.find((p) => p.from === settings.bgFrom && p.to === settings.bgTo)?.name ?? '自定义'
-)
-
-function applyPreset(preset: (typeof BG_PRESETS)[number]): void {
-  void updateSettings({ bgEnabled: true, bgFrom: preset.from, bgTo: preset.to })
-  flash(`已应用${preset.name}背景`)
 }
 
 // ---------- 通用 ----------
@@ -202,7 +197,6 @@ onUnmounted(() => {
       <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" /><path d="M11 12l8-8M17 6l2 2" /></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 13.5h.01M16.5 13.5h.01M9 13.5h6" /></symbol>
       <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 4v7M5 15v5M12 4v3M12 11v9M19 4v11M19 19v1" /><circle cx="5" cy="13" r="2" /><circle cx="12" cy="9" r="2" /><circle cx="19" cy="17" r="2" /></symbol>
-      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-3.8 3.5h-1.7a2 2 0 0 0-1.4 3.4c.5.6.2 2.1-2.1 2.1z" /><path d="M8.5 10.5h.01M12 7.5h.01M15.5 9.5h.01" /></symbol>
       <symbol id="i-size" viewBox="0 0 24 24"><path d="M4 4h7M4 4v7M20 20h-7M20 20v-7" /><rect x="4" y="4" width="16" height="16" rx="2" opacity="0.25" /></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></symbol>
@@ -292,17 +286,10 @@ onUnmounted(() => {
           <div class="rd-group">
             <div class="rd-head">
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-text" /></svg></span>
-              <div class="rd-title">纯文字模式<small>透明背景，只保留文字</small></div>
+              <div class="rd-title">去背景<small>透明背景，保留图片等内容</small></div>
               <button class="switch" :class="{ on: settings.textOnly }" role="switch" :aria-checked="settings.textOnly" type="button" @click="toggle('textOnly')" />
             </div>
             <div class="rd-sub" :class="{ 'is-off': !settings.textOnly }">
-              <div class="rd-row">
-                <span class="rd-row-label">处理模式<small>去背景或隐藏图片视频</small></span>
-                <div class="seg" aria-label="纯文字处理模式">
-                  <button :disabled="!settings.textOnly" :class="{ on: settings.textOnlyMode === 'removeBg' }" type="button" @click="set('textOnlyMode', 'removeBg')">去背景</button>
-                  <button :disabled="!settings.textOnly" :class="{ on: settings.textOnlyMode === 'textOnly' }" type="button" @click="set('textOnlyMode', 'textOnly')">只留文字</button>
-                </div>
-              </div>
               <div class="rd-row">
                 <span class="rd-row-label">文字颜色<small>点击色块选择字色</small></span>
                 <input type="color" :value="settings.textOnlyColor" :disabled="!settings.textOnly" aria-label="文字颜色" @input="onStr('textOnlyColor', $event)" />
@@ -393,12 +380,12 @@ onUnmounted(() => {
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-book" /></svg></span>
               <div class="set-copy">
                 <div class="set-title">网页窗口尺寸</div>
-                <div class="set-desc">阅读网页用的窗口</div>
+                <div class="set-desc">阅读网页用的窗口<span v-if="settings.lineSnap"> · 整行模式下高度由行距决定</span></div>
               </div>
               <div class="size-control">
                 <input v-model.number="webSize.width" type="number" min="1" aria-label="网页窗口宽度" />
                 <span>×</span>
-                <input v-model.number="webSize.height" type="number" min="1" aria-label="网页窗口高度" />
+                <input v-model.number="webSize.height" type="number" min="1" :disabled="settings.lineSnap" :title="settings.lineSnap ? '整行模式下高度由网页行距自动决定' : '网页窗口高度'" aria-label="网页窗口高度" />
                 <button class="btn small" type="button" @click="applyWebSize">应用</button>
               </div>
             </div>
@@ -414,58 +401,6 @@ onUnmounted(() => {
                 <input v-model.number="panelSize.height" type="number" min="240" aria-label="软件窗口高度" />
                 <button class="btn small" type="button" @click="applyPanelSize">应用</button>
               </div>
-            </div>
-          </div>
-        </section>
-      </template>
-
-      <!-- 背景色 -->
-      <template v-else-if="active === 'background'">
-        <section class="set-group">
-          <div class="set-card">
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-palette" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">背景色</div>
-                <div class="set-desc">关闭时使用默认白色主题</div>
-              </div>
-              <button class="switch" :class="{ on: settings.bgEnabled }" role="switch" :aria-checked="settings.bgEnabled" type="button" @click="toggle('bgEnabled')" />
-            </div>
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-palette" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">预设渐变</div>
-                <div class="set-desc">当前：{{ activePreset }}</div>
-              </div>
-              <div class="swatch-row">
-                <button
-                  v-for="p in BG_PRESETS"
-                  :key="p.name"
-                  class="swatch"
-                  :class="{ on: settings.bgFrom === p.from && settings.bgTo === p.to }"
-                  type="button"
-                  :style="{ background: `linear-gradient(135deg, ${p.from}, ${p.to})` }"
-                  :title="p.name"
-                  :aria-label="p.name"
-                  @click="applyPreset(p)"
-                />
-              </div>
-            </div>
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-palette" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">起始颜色</div>
-                <div class="set-desc">渐变的开始色</div>
-              </div>
-              <input type="color" :value="settings.bgFrom" aria-label="背景起始颜色" @input="onStr('bgFrom', $event)" />
-            </div>
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-palette" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">结束颜色</div>
-                <div class="set-desc">渐变的结束色</div>
-              </div>
-              <input type="color" :value="settings.bgTo" aria-label="背景结束颜色" @input="onStr('bgTo', $event)" />
             </div>
           </div>
         </section>

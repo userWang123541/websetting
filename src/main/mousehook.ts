@@ -17,12 +17,11 @@ import { app, screen } from 'electron'
  *
  * 最终方案：把钩子放进一个独立的小助手进程（启动时用系统自带 csc 编译）。
  * 助手自己装钩子、自己泵消息，通过 stdout 管道上报 click（含物理坐标）/
- * 心跳 / 会话切换事件，通过 stdin 接收 quit 指令。这样：
+ * 心跳 / 会话切换事件。这样：
  *    - 主线程永不执行钩子回调，主线程再忙也绝不拖慢系统鼠标；
  *    - 应用崩溃/冻结不再影响全局输入；
  *    - 助手进程若死，其钩子随进程自动消失，应用自动重启助手。
- * 窗口操作不再需要「摘钩/挂钩」（withHookSuspended 保留为直通实现，
- * 调用方无须改动）。
+ * 窗口操作不再需要「摘钩/挂钩」，退出时直接结束助手进程即可。
  *
  * 铁律（2026-11-13 实锤的第二次事故）：钩子回调里绝对不允许任何可能阻塞
  * 的调用 —— 包括 Console.WriteLine。实测证据：主进程事件循环一旦停滞不读
@@ -132,15 +131,6 @@ public static class Program {
     }
   }
 
-  public static void StdinLoop() {
-    try {
-      string line;
-      while ((line = Console.In.ReadLine()) != null) {
-        if (line == "quit") { break; }
-      }
-    } catch {}
-  }
-
   // 桌面监控线程：锁屏 / UAC 提权 / 待机唤醒都会切到安全桌面，此时 LL 钩子
   // 收不到任何事件（鼠标「卡死」的重要归因信号）。每秒探测一次输入桌面。
   public static void DesktopPollLoop() {
@@ -176,9 +166,6 @@ public static class Program {
     procRef = Cb;
     hook = WinApi.SetWindowsHookExW(14, procRef, IntPtr.Zero, 0);  // WH_MOUSE_LL
     Out(hook != IntPtr.Zero ? "ready" : "fail");
-    var t = new Thread(StdinLoop);
-    t.IsBackground = true;
-    t.Start();
     // 必须泵消息：低级钩子回调经由本线程的消息循环投递
     WinApi.MSG msg;
     while (WinApi.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0) {
@@ -264,21 +251,13 @@ function compileHelper(): boolean {
   }
 }
 
-function helperSend(line: string): void {
-  try {
-    helperProc?.stdin?.writable && helperProc.stdin.write(line + '\n')
-  } catch {
-    /* 助手已退出，忽略；退出处理会负责重启 */
-  }
-}
-
 function startHelper(): void {
   if (helperProc || quittingHelper) return
   if (process.platform !== 'win32') return
   try {
     if (!compileHelper()) return
     const child = spawn(helperExePath(), [], {
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     })
     helperProc = child
@@ -382,7 +361,6 @@ export function installMouseHook(handler: (x: number, y: number) => void): void 
 
 export function uninstallMouseHook(): void {
   quittingHelper = true
-  helperSend('quit')
   const child = helperProc
   helperProc = null
   try {
@@ -391,12 +369,4 @@ export function uninstallMouseHook(): void {
     /* ignore */
   }
   onClick = null
-}
-
-/**
- * 兼容接口：钩子已移至独立助手进程，主线程的窗口操作不再需要摘钩。
- * 保留导出让既有调用方（windows.ts / ipc.ts）无须改动。
- */
-export function withHookSuspended(fn: () => void): void {
-  fn()
 }

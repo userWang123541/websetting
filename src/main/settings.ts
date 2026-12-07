@@ -56,7 +56,6 @@ function sanitize(raw: unknown): AppSettings {
     'alwaysOnTop',
     'hideOnBlur',
     'authAutoStart',
-    'bgEnabled',
     'showHistory'
   ] as const) {
     if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
@@ -76,9 +75,6 @@ function sanitize(raw: unknown): AppSettings {
     5,
     DEFAULT_SETTINGS.autoScrollSpeed
   )
-  if (next.textOnlyMode !== 'removeBg' && next.textOnlyMode !== 'textOnly') {
-    next.textOnlyMode = DEFAULT_SETTINGS.textOnlyMode
-  }
   if (typeof next.textOnlyColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(next.textOnlyColor)) {
     next.textOnlyColor = DEFAULT_SETTINGS.textOnlyColor
   }
@@ -89,11 +85,6 @@ function sanitize(raw: unknown): AppSettings {
     DEFAULT_SETTINGS.textOnlyOpacity
   )
   next.authPort = num(next.authPort, 1024, 65535, DEFAULT_SETTINGS.authPort)
-  for (const key of ['bgFrom', 'bgTo'] as const) {
-    if (typeof next[key] !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(next[key])) {
-      next[key] = DEFAULT_SETTINGS[key]
-    }
-  }
   // 一次性升级：工具条默认常驻 → 启动即收起；老板键 Alt+/；回到窗口键 Alt+.
   // Shift+方向键在 Windows 的 RegisterHotKey 下注册成功却不触发，故改用普通按键组合
   const version = Number(source.settingsVersion ?? 0)

@@ -47,8 +47,8 @@ function applyUserData(data: Record<string, unknown>): void {
   state = {
     is_login: true,
     token: String(data.token ?? state.token ?? ''),
-    account: String(data.account ?? ''),
-    nick_name: String(data.nick_name ?? data.account ?? ''),
+    account: String(data.account ?? state.account ?? ''),
+    nick_name: String(data.nick_name ?? data.account ?? state.nick_name ?? ''),
     is_vip: data.is_vip === '1' || data.is_vip === true,
     is_permanent: data.is_permanent === '1' || data.is_permanent === true,
     vip_end_time: Number(data.vip_end_time ?? 0),
@@ -122,19 +122,26 @@ export async function startServer(): Promise<boolean> {
     console.log('[auth] 复用已运行的本地服务', port)
     return true
   }
-  serverStarting = true
-  serverStartAt = Date.now()
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   env.AUTH_PORT = String(port)
   env.AUTH_DATA_FILE = path.join(process.env.APPDATA || '', 'webpage-setting-auth-data.json')
   // 运行时把 electron.exe 当 node 用
   env.ELECTRON_RUN_AS_NODE = '1'
-  const child = spawn(process.execPath, [script], {
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true
-  })
+  serverStarting = true
+  let child: ChildProcess
+  try {
+    child = spawn(process.execPath, [script], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    })
+  } catch (error) {
+    serverStarting = false
+    console.error('[auth] 本地服务启动失败:', error)
+    return false
+  }
+  serverStartAt = Date.now()
   serverProcess = child
   child.stdout?.on('data', (chunk) => process.stdout.write(`[auth-server] ${chunk}`))
   child.stderr?.on('data', (chunk) => process.stderr.write(`[auth-server] ${chunk}`))
@@ -214,7 +221,7 @@ export async function apiCall<T = unknown>(call: AuthApiCall): Promise<AuthRespo
     url += `?${params.toString()}`
   }
   if (state.token) {
-    init.headers = { ...(init.headers as Record<string, string> || {}), Authorization: `Bearer ${state.token}` }
+    init.headers = { ...((init.headers as Record<string, string>) ?? {}), Authorization: `Bearer ${state.token}` }
   }
   try {
     const res = await fetch(url, init)
@@ -262,7 +269,6 @@ export function registerAuthIpc(): void {
     stopServer()
     return startServer()
   })
-  ipcMain.handle(AUTH_IPC.openAccount, () => openPanel('/account'))
   ipcMain.handle(AUTH_IPC.openWeb, () => {
     if (!state.is_login) {
       createWindow('account')

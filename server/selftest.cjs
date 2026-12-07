@@ -15,10 +15,19 @@ const SERVER_ENV = {
   AUTH_DATA_FILE: DATA,
   AUTH_ADMIN_KEY: ADMIN_KEY
 }
-const child = spawn(process.execPath, [path.join(__dirname, 'index.cjs')], {
-  env: SERVER_ENV,
-  stdio: ['ignore', 'pipe', 'pipe']
-})
+const children = []
+function startServer() {
+  const child = spawn(process.execPath, [path.join(__dirname, 'index.cjs')], {
+    env: SERVER_ENV,
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  children.push(child)
+  return child
+}
+function killServers() {
+  for (const c of children) c.kill()
+}
+const child = startServer()
 child.stdout.on('data', (c) => process.stdout.write(`[server] ${c}`))
 child.stderr.on('data', (c) => process.stderr.write(`[server-err] ${c}`))
 
@@ -35,15 +44,18 @@ const assert = (cond, name, extra = '') => {
   if (!cond) process.exitCode = 1
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-async function main() {
+async function waitHealth() {
   for (let i = 0; i < 40; i++) {
     try {
       const r = await api('/api/health', 'GET')
-      if (r.code === 0) break
+      if (r.code === 0) return
     } catch {}
     await sleep(100)
   }
+}
+
+async function main() {
+  await waitHealth()
 
   const account = 'selftest_' + Date.now()
   const passwd = 'test123456'
@@ -59,7 +71,7 @@ async function main() {
   const trialEnd = r.data.vip_end_time
   assert(Math.abs(trialEnd - Date.now() - 86400000) < 5000, '体验到期时间 = 注册时间 + 24h')
 
-  r = await api('/api/user/check_token', 'GET', { token }, token)
+  r = await api('/api/user/check_token', 'GET', {}, token)
   assert(r.code === 0 && r.data.is_vip === '1', 'check_token 返回会员态')
 
   r = await api('/api/user/login', 'POST', { account, passwd: 'wrong' })
@@ -67,7 +79,7 @@ async function main() {
   r = await api('/api/user/login', 'POST', { account, passwd })
   assert(r.code === 0 && r.data.token, '正确密码登录成功', r.msg || '')
 
-  r = await api('/api/user/pay', 'POST', { type: 1, invite_user: '' }, token)
+  r = await api('/api/user/pay', 'POST', { type: 1 }, token)
   assert(r.code === 0 && r.data.img && r.data.out_trade_no, '创建微信订单 + 二维码', r.data?.pay_price)
   const orderNo = r.data.out_trade_no
   assert(r.data.img.startsWith('iVBOR'), '二维码为 PNG(base64)')
@@ -78,13 +90,13 @@ async function main() {
   r = await api('/api/user/pay/list', 'POST', {}, token)
   assert(r.code === 0 && r.data.length >= 2, '订单列表有 2 条记录')
 
-  const before = (await api('/api/user/check_token', 'GET', { token }, token)).data.vip_end_time
+  const before = (await api('/api/user/check_token', 'GET', {}, token)).data.vip_end_time
   r = await api('/api/user/pay/confirm', 'POST', { out_trade_no: orderNo }, token)
   assert(r.code === 0 && r.data.is_vip === '1', '支付确认后仍是会员')
   const after = r.data.vip_end_time
   assert(after - before >= 180 * 86400000 - 1000, '半年卡使到期时间延长 180 天')
 
-  r = await api('/api/user/dhm', 'POST', { account, code: 'NOT-EXIST' }, token)
+  r = await api('/api/user/dhm', 'POST', { code: 'NOT-EXIST' }, token)
   assert(r.code !== 0, '无效兑换码被拒绝')
   await api('/api/admin/dhm', 'POST', { code: 'SELFTEST7', days: 7 }, '', { 'X-Admin-Key': ADMIN_KEY })
   r = await api('/api/user/dhm', 'POST', { code: 'SELFTEST7' }, token)
@@ -117,19 +129,9 @@ async function main() {
   // 服务在内存里仍持有旧对象，需重启服务重新载入
   child.kill()
   await sleep(300)
-  const child2 = spawn(process.execPath, [path.join(__dirname, 'index.cjs')], {
-    env: SERVER_ENV,
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  child2.stdout.on('data', () => {})
-  for (let i = 0; i < 40; i++) {
-    try {
-      const h = await api('/api/health', 'GET')
-      if (h.code === 0) break
-    } catch {}
-    await sleep(100)
-  }
-  r = await api('/api/user/check_token', 'GET', { token }, token)
+  const child2 = startServer()
+  await waitHealth()
+  r = await api('/api/user/check_token', 'GET', {}, token)
   assert(r.code === 0 && r.data.is_vip === '0', '到期后服务端判定为非会员', JSON.stringify(r.data))
   child2.kill()
   try { fs.unlinkSync(DATA) } catch {}
@@ -139,6 +141,5 @@ async function main() {
 
 main().catch((e) => {
   console.error(e)
-  child.kill()
   process.exitCode = 1
-})
+}).finally(killServers)

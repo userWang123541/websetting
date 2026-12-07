@@ -20,9 +20,6 @@ const api: WebpageSettingApi = {
   openWindow: (kind: WindowKind) => ipcRenderer.invoke(IPC.windowOpen, kind),
   panelNavigate: (path: PanelPath) => ipcRenderer.invoke(IPC.panelNavigate, path),
   onPanelRoute: (cb) => on<PanelPath>(IPC.panelRoute, cb),
-  hideAll: () => ipcRenderer.invoke(IPC.hideAll),
-  showAll: () => ipcRenderer.invoke(IPC.showAll),
-  toggleBoss: () => ipcRenderer.invoke(IPC.toggleBoss),
 
   windowControl: (action) => ipcRenderer.invoke(IPC.windowControl, action),
   resizeWindow: (width: number, height: number, target?: 'web' | 'panel') =>
@@ -30,6 +27,7 @@ const api: WebpageSettingApi = {
   resizeWindowBy: (edge: string, dx: number, dy: number) =>
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
+  oneLineFit: (height: number) => ipcRenderer.invoke(IPC.oneLineFit, height),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   setOpacity: (value) => ipcRenderer.invoke(IPC.setOpacity, value),
   fetchSiteTitle: (url: string) => ipcRenderer.invoke(IPC.fetchTitle, url),
@@ -43,7 +41,6 @@ const api: WebpageSettingApi = {
   onAuthStateChange: (cb) => on<AuthState>(IPC.stateChanged, cb),
   authServerStatus: () => ipcRenderer.invoke(IPC.serverStatus),
   authServerControl: (action) => ipcRenderer.invoke(IPC.serverControl, action),
-  openAccount: () => ipcRenderer.invoke(IPC.openAccount),
   authOpenWeb: () => ipcRenderer.invoke(IPC.openWeb),
   logout: () => ipcRenderer.invoke(IPC.logout)
 }

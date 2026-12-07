@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from './auth'
 import { settings } from './store'
@@ -8,7 +8,6 @@ type NavKey = 'home' | 'setting' | 'account'
 
 const route = useRoute()
 const router = useRouter()
-const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
 
 const active = computed<NavKey | 'web'>(() => {
   if (route.path === '/web') return 'web'
@@ -17,26 +16,10 @@ const active = computed<NavKey | 'web'>(() => {
   return 'home'
 })
 
-const compactWeb = computed(
-  () => active.value === 'web' && (viewport.value.width < 560 || viewport.value.height < 170)
-)
-
-/** 背景色主题：软件界面（首页/设置/我的）整体配色；阅读窗口只染工具条，见 WebView.vue */
-const shellTheme = computed(() => ({
-  '--theme-gradient': settings.bgEnabled
-    ? `linear-gradient(135deg, ${settings.bgFrom}, ${settings.bgTo})`
-    : ''
-}))
-const themedShell = computed(() => settings.bgEnabled && active.value !== 'web')
 // 未登录时只显示登录/注册页，不给任何进入主界面的底部入口；
 // 阅读窗口永远只显示网页 + 工具栏，不放底部导航。
-const showTabs = computed(
-  () => auth.is_login && active.value !== 'web' && !compactWeb.value
-)
-
-function onResize(): void {
-  viewport.value = { width: window.innerWidth, height: window.innerHeight }
-}
+// compactWeb 只在 web 页才可能为 true，这里已排除 web，无需再判断。
+const showTabs = computed(() => auth.is_login && active.value !== 'web')
 
 async function navigate(key: NavKey): Promise<void> {
   if (!auth.is_login && key !== 'account') return
@@ -48,14 +31,12 @@ async function navigate(key: NavKey): Promise<void> {
 let disposePanelRoute: (() => void) | null = null
 
 onMounted(() => {
-  window.addEventListener('resize', onResize)
   // 托盘/快捷键/登录成功下发的面板路由：只在同一个面板窗口内切换
   disposePanelRoute = window.api.onPanelRoute((path) => {
     if (router.currentRoute.value.path !== path) void router.replace(path)
   })
 })
 onUnmounted(() => {
-  window.removeEventListener('resize', onResize)
   disposePanelRoute?.()
 })
 </script>
@@ -66,10 +47,8 @@ onUnmounted(() => {
     :class="{
       'is-web': active === 'web',
       'is-home': active === 'home',
-      'text-only': active === 'web' && settings.textOnly,
-      'theme-bg': themedShell
+      'text-only': active === 'web' && settings.textOnly
     }"
-    :style="shellTheme"
   >
     <div class="route-view">
       <router-view v-slot="{ Component }">

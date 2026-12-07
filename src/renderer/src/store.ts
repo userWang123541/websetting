@@ -22,7 +22,7 @@ function applySettings(next: AppSettings): void {
 export async function updateSettings(patch: Partial<AppSettings>): Promise<void> {
   const seq = ++latestSeq
   pendingUpdates++
-  // 先本地乐观更新：所有依赖 settings 的 watch（页面缩放、纯文字、UA 等）
+  // 先本地乐观更新：所有依赖 settings 的 watch（页面缩放、去背景、UA 等）
   // 才能在本次交互里立即触发，而不是等 IPC 往返写盘后才生效。
   applySettings(patch as AppSettings)
   try {
@@ -43,9 +43,12 @@ export async function initStore(): Promise<void> {
   })
 }
 
+let messageTimer: number | null = null
+
 export function flash(message: string): void {
   status.message = message
-  window.setTimeout(() => {
+  if (messageTimer !== null) window.clearTimeout(messageTimer)
+  messageTimer = window.setTimeout(() => {
     if (status.message === message) status.message = ''
   }, 2200)
 }
