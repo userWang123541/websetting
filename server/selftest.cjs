@@ -82,7 +82,7 @@ async function main() {
   r = await api('/api/user/pay/confirm', 'POST', { out_trade_no: orderNo }, token)
   assert(r.code === 0 && r.data.is_vip === '1', '支付确认后仍是会员')
   const after = r.data.vip_end_time
-  assert(after - before >= 30 * 86400000 - 1000, '月卡使到期时间延长 30 天')
+  assert(after - before >= 180 * 86400000 - 1000, '半年卡使到期时间延长 180 天')
 
   r = await api('/api/user/dhm', 'POST', { account, code: 'NOT-EXIST' }, token)
   assert(r.code !== 0, '无效兑换码被拒绝')

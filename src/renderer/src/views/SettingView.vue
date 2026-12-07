@@ -333,7 +333,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="rd-row">
-              <span class="rd-row-label">专注模式 · 整行吸附<small>与「网页窗口 → 专注模式」是同一个开关。开启后收起工具条，停止滚动时把正在读的行对齐顶部（窗口高度由你拖拽决定）</small></span>
+              <span class="rd-row-label">专注模式 · 整行吸附<small>与「网页窗口 → 专注模式」是同一个开关。开启后收起工具条，停止滚动时对齐顶行，并隐藏底部显示不全的行（窗口高度由你拖拽决定）</small></span>
               <button class="switch" :class="{ on: settings.lineSnap }" role="switch" :aria-checked="settings.lineSnap" type="button" @click="toggle('lineSnap')" />
             </div>
           </div>
@@ -376,7 +376,7 @@ onUnmounted(() => {
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list" /></svg></span>
               <div class="set-copy">
                 <div class="set-title">专注模式 · 整行吸附</div>
-                <div class="set-desc">收起工具条专心阅读，停止滚动时把正在读的行对齐顶部；关闭即展开工具条</div>
+                <div class="set-desc">收起工具条，停止滚动时对齐顶行并隐藏底部残行；关闭即展开工具条</div>
               </div>
               <button class="switch" :class="{ on: settings.lineSnap }" role="switch" :aria-checked="settings.lineSnap" type="button" @click="toggle('lineSnap')" />
             </div>
