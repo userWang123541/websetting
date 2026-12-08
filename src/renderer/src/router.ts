@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: '/home', component: () => import('./views/HomeView.vue') },
     { path: '/setting', component: () => import('./views/SettingView.vue') },
     { path: '/web', component: () => import('./views/WebView.vue') },
+    { path: '/quit', component: () => import('./views/QuitDialog.vue') },
     { path: '/account', component: () => import('./views/AccountView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
@@ -19,6 +20,6 @@ export const router = createRouter({
  */
 router.beforeEach(async (to) => {
   await authReady
-  if (!auth.is_login && to.path !== '/account') return '/account'
+  if (!auth.is_login && to.path !== '/account' && to.path !== '/quit') return '/account'
   return true
 })

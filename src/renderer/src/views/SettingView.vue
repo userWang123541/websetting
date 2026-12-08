@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { flash, settings, status, updateSettings } from '../store'
 import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
 import type { AppSettings } from '../shared'
-import ResizeEdges from '../components/ResizeEdges.vue'
 
 function set(key: keyof AppSettings, value: unknown): void {
   const patch: Partial<AppSettings> = {}
@@ -305,6 +304,18 @@ onUnmounted(() => {
               </div>
               <button class="switch" :class="{ on: settings.hideOnBlur }" role="switch" :aria-checked="settings.hideOnBlur" type="button" @click="toggle('hideOnBlur')" />
             </div>
+            <div class="set-row">
+              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window" /></svg></span>
+              <div class="set-copy">
+                <div class="set-title">点击 × 时</div>
+                <div class="set-desc">可随时改回每次询问</div>
+              </div>
+              <div class="seg" aria-label="关闭窗口时的动作">
+                <button :class="{ on: settings.closeAction === 'ask' }" type="button" @click="set('closeAction', 'ask')">询问</button>
+                <button :class="{ on: settings.closeAction === 'quit' }" type="button" @click="set('closeAction', 'quit')">退出</button>
+                <button :class="{ on: settings.closeAction === 'tray' }" type="button" @click="set('closeAction', 'tray')">托盘</button>
+              </div>
+            </div>
           </div>
         </section>
       </template>
@@ -338,6 +349,5 @@ onUnmounted(() => {
     </main>
 
     <div v-if="status.message" class="toast show">{{ status.message }}</div>
-    <ResizeEdges />
   </div>
 </template>

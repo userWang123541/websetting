@@ -22,6 +22,7 @@ const api: WebpageSettingApi = {
   onPanelRoute: (cb) => on<PanelPath>(IPC.panelRoute, cb),
 
   windowControl: (action) => ipcRenderer.invoke(IPC.windowControl, action),
+  quitChoice: (choice, remember) => ipcRenderer.invoke(IPC.quitChoice, choice, remember),
   resizeWindow: (width: number, height: number, target?: 'web' | 'panel') =>
     ipcRenderer.invoke(IPC.windowResize, width, height, target),
   resizeWindowBy: (edge: string, dx: number, dy: number) =>

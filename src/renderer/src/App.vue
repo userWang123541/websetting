@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ResizeEdges from './components/ResizeEdges.vue'
 import { auth } from './auth'
 import { settings } from './store'
 
@@ -9,8 +10,9 @@ type NavKey = 'home' | 'setting' | 'account'
 const route = useRoute()
 const router = useRouter()
 
-const active = computed<NavKey | 'web'>(() => {
+const active = computed<NavKey | 'web' | 'quit'>(() => {
   if (route.path === '/web') return 'web'
+  if (route.path === '/quit') return 'quit'
   if (route.path === '/account') return 'account'
   if (route.path === '/setting') return 'setting'
   return 'home'
@@ -19,7 +21,7 @@ const active = computed<NavKey | 'web'>(() => {
 // 未登录时只显示登录/注册页，不给任何进入主界面的底部入口；
 // 阅读窗口永远只显示网页 + 工具栏，不放底部导航。
 // compactWeb 只在 web 页才可能为 true，这里已排除 web，无需再判断。
-const showTabs = computed(() => auth.is_login && active.value !== 'web')
+const showTabs = computed(() => auth.is_login && active.value !== 'web' && active.value !== 'quit')
 
 async function navigate(key: NavKey): Promise<void> {
   if (!auth.is_login && key !== 'account') return
@@ -46,6 +48,7 @@ onUnmounted(() => {
     class="app-shell"
     :class="{
       'is-web': active === 'web',
+      'is-quit': active === 'quit',
       'is-home': active === 'home',
       'text-only': active === 'web' && settings.textOnly
     }"
@@ -84,5 +87,6 @@ onUnmounted(() => {
         </svg>
       </button>
     </nav>
+    <ResizeEdges v-if="active !== 'web' && active !== 'quit'" />
   </div>
 </template>

@@ -131,6 +131,12 @@ select:focus-visible,
   box-shadow: none;
 }
 
+.app-shell.is-quit {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 12px;
+}
+
 .route-view {
   position: relative;
   z-index: 1;

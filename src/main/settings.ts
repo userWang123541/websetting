@@ -42,11 +42,17 @@ function sanitize(raw: unknown): AppSettings {
     next.opacity = Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, source.webOpacity))
   }
   if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
+  if (next.bounds.web && typeof next.bounds.web === 'object') {
+    Reflect.deleteProperty(next.bounds.web, 'oneLineHeightManual')
+  }
   if (typeof next.webUrl !== 'string' || !next.webUrl.trim()) {
     next.webUrl = DEFAULT_SETTINGS.webUrl
   }
   if (next.userAgent !== 'desktop' && next.userAgent !== 'mobile') {
     next.userAgent = DEFAULT_SETTINGS.userAgent
+  }
+  if (next.closeAction !== 'ask' && next.closeAction !== 'quit' && next.closeAction !== 'tray') {
+    next.closeAction = DEFAULT_SETTINGS.closeAction
   }
   for (const key of [
     'autoLaunch',

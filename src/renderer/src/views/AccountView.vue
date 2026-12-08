@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { auth, authApi, authStatus, flashAuth } from '../auth'
 import { formatRemain } from '../../../shared/auth'
 import type { AuthServerInfo } from '../../../shared/api'
-import ResizeEdges from '../components/ResizeEdges.vue'
 
 type Mode = 'login' | 'register'
 
@@ -275,6 +274,5 @@ onUnmounted(() => {
     </main>
 
     <div v-if="authStatus.message" class="toast show">{{ authStatus.message }}</div>
-    <ResizeEdges />
   </div>
 </template>

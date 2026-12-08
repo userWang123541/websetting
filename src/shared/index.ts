@@ -18,10 +18,8 @@ export interface WindowBounds {
   y: number
   width: number
   height: number
-  /** 单行专注窗口高度：自动测得或由用户手动调整 */
+  /** 单行专注窗口高度：由网页排版自动测得 */
   oneLineHeight?: number
-  /** 手动调整后不再用自动行高覆盖 */
-  oneLineHeightManual?: boolean
 }
 
 /** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
@@ -56,6 +54,8 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
+  /** 点击关闭按钮时的默认动作 */
+  closeAction: 'ask' | 'quit' | 'tray'
   /** 首页是否显示「最近」阅读历史记录 */
   showHistory: boolean
   /** 本地用户服务端口；改地址后需重启应用 */
@@ -105,6 +105,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
+  closeAction: 'ask',
   showHistory: true,
   authPort: 18921,
   authAutoStart: true,
@@ -122,6 +123,7 @@ export const IPC = {
   panelNavigate: 'webpage-setting:panel-navigate',
   panelRoute: 'webpage-setting:panel-route',
   windowControl: 'webpage-setting:window-control',
+  quitChoice: 'webpage-setting:quit-choice',
   windowResize: 'webpage-setting:window-resize',
   windowResizeBy: 'webpage-setting:window-resize-by',
   windowMoveBy: 'webpage-setting:window-move-by',

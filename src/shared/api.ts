@@ -20,6 +20,7 @@ export interface WebpageSettingApi {
   onPanelRoute(cb: (path: PanelPath) => void): () => void
 
   windowControl(action: 'hide' | 'close'): Promise<void>
+  quitChoice(choice: 'cancel' | 'quit' | 'tray', remember: boolean): Promise<void>
   /** target=web（默认）调整阅读窗口；target=panel 调整当前面板（软件）窗口 */
   resizeWindow(width: number, height: number, target?: 'web' | 'panel'): Promise<void>
   /** 按边缘方向增量缩放当前窗口（edge 含 n/s/e/w 组合，如 'ne'）。 */

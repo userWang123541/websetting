@@ -459,7 +459,6 @@ const autoHide = computed(() => compact.value)
 
 function onResize(): void {
   compact.value = window.innerWidth < 560
-  lineSnapBottomCrop.value = 0
   // 窗口尺寸变化会改变可视行数，停稳后重新测量两端行边界
   scheduleLineSnap(500)
   // 自动播放的行高随排版变化，停稳后重新换算速度
@@ -658,7 +657,7 @@ function applyZoom(factor: number = settings.webZoom): void {
 }
 
 /**
- * 整行吸附：滚动对齐顶部，按末行边界裁掉底部残行。
+ * 整行吸附：测量网页中的相邻文字行，再把完整的一行对齐到窗口顶部。
  *
  * 微信读书正文有真实 DOM 文字节点时用 getClientRects()；canvas 正文回退截屏。
  * 关键点：
@@ -680,7 +679,6 @@ interface LineInfo {
   nextTop: number
   lineHeight: number
   linePitch: number
-  bottomCrop: number
   cssPitch: number
   scroller?: string
   source?: string
@@ -841,7 +839,6 @@ const DOM_LINE_SCRIPT = `
   }
 
   var bestTop = Infinity, bestH = 0, bestNode = null, seen = 0, rectsSeen = 0;
-  var bottomCutTop = Infinity;
   var rejHidden = 0, rejUi = 0, rejPrune = 0, rejEmpty = 0;
   var firstInfo = '';
   var tops = [];
@@ -887,7 +884,6 @@ const DOM_LINE_SCRIPT = `
       if (r.bottom <= 0.5 || r.top >= vh - 0.5) continue;
       // 顶行被切掉一半时 r.top 是负数——这是有效结果，交给调用方滚动对齐。
       if (r.top < bestTop) { bestTop = r.top; bestH = r.height; bestNode = pe; }
-      if (r.bottom > vh - 0.5 && r.top < vh - 1) bottomCutTop = Math.min(bottomCutTop, r.top);
       if (tops.length < 4000) tops.push(r.top);
     }
   }
@@ -999,7 +995,6 @@ const DOM_LINE_SCRIPT = `
     nextTop: nextTop,
     lineHeight: bestH,
     linePitch: pitch,
-    bottomCrop: bottomCutTop < Infinity && bottomCutTop > 2 ? Math.ceil(vh - bottomCutTop + 2) : 0,
     cssPitch: pitch,
     scroller: scroller ? (scroller.tagName + '.' + classOf(scroller).split(/\\s+/)[0]).slice(0, 40) : '',
     source: source,
@@ -1021,9 +1016,8 @@ let lineSnapLastScrollY = Number.NaN
 /** 已贴齐的滚动位置：同一位置不再重复测量/滚动 */
 let lineSnapSettledY = Number.NaN
 let lineSnapMovingUntil = 0
-let lineSnapMotionOriginY = Number.NaN
-/** 只裁剪表面，不缩小 webview 视口，否则网页会重新排版并改变行边界。 */
-const lineSnapBottomCrop = ref(0)
+/** 窗口可能被系统调高，仍只显示一个实测行距内的网页内容。 */
+const lineSnapClipHeight = ref(settings.bounds?.web?.oneLineHeight ?? 0)
 /** 截屏兜底的最小间隔：DOM 找不到行时不必每 400ms 截一次图 */
 let lineSnapPixelAt = 0
 let lineSnapNoteAt = 0
@@ -1034,9 +1028,6 @@ function resetLineSnapState(): void {
   lineSnapSettledY = Number.NaN
   lineSnapBusy = false
   lineSnapMovingUntil = 0
-  lineSnapMotionOriginY = Number.NaN
-  lineSnapBottomCrop.value = 0
-  lineFitDirty = true
 }
 
 function noteLineSnap(message: string, force = false): void {
@@ -1082,9 +1073,12 @@ async function fitOneLineWindow(): Promise<void> {
   if (!el || typeof el.executeJavaScript !== 'function') return
   try {
     const info = await measureLine(el, null)
-    const pitch = info?.linePitch || info?.lineHeight || 0
+    const pitch = info?.found
+      ? info.linePitch || info.lineHeight
+      : info ? (await measureLineByPixels(el, info.viewport))?.linePitch || 0 : 0
     if (!Number.isFinite(pitch) || pitch < 6 || pitch > 400) return
-    const height = Math.ceil(pitch * Math.max(0.1, settings.webZoom)) + 2
+    const height = Math.max(16, Math.min(160, Math.floor(pitch * Math.max(0.1, settings.webZoom))))
+    lineSnapClipHeight.value = height
     window.api.debugLog(
       `[one-line] pitch=${pitch.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
     )
@@ -1096,7 +1090,6 @@ async function fitOneLineWindow(): Promise<void> {
 
 interface PixelLine {
   delta: number
-  bottomCrop: number
   lineHeight: number
   linePitch: number
   bands: number
@@ -1205,8 +1198,7 @@ async function measureLineByPixels(
     }
   }
   if (!bands.length) return null
-  // 用不贴边的文字块估算正常行高（排除图片、分隔线）。窗口只有一行时
-  // 所有块都贴边，inner 为空，退回全部块的中位数。
+  // 用不贴边的文字块估算正常行高（排除图片、分隔线）。
   const inner = bands
     .filter((b) => b.top > safeTop + 1 && b.bottom < safeBottom - 1)
     .map((b) => b.bottom - b.top)
@@ -1240,22 +1232,14 @@ async function measureLineByPixels(
     cssPitch > 0 ? cssPitch * pxPerCss : gapPx > 0 ? gapPx : typical / 0.82
   const pitchPx = Math.min(Math.max(rawPitch, typical * 1.05), h)
   const linePitch = Math.min(pitchPx * cssPerPx, AUTO_SCROLL_MAX_LINE)
-  // 中文字形墨迹高度约为行距的 0.8；用它判断贴顶的带是不是残片
-  const expectedInk = Math.max(Math.min(typical, pitchPx * 0.9), pitchPx * 0.8)
-
   const top = bands[0]
   const topHeight = top.bottom - top.top
-  const last = bands[bands.length - 1]
-  const bottomCrop = last.bottom >= safeBottom - 2 && last.top > safeTop + 2
-    ? Math.ceil((safeBottom - last.top) * cssPerPx + 2)
-    : 0
   const lineOf = (px: number): number =>
     Math.min((px > typical * 1.6 ? typical : px) * cssPerPx, AUTO_SCROLL_MAX_LINE)
   if (top.top > safeTop + 1) {
     // 顶部有留白，把第一块贴到顶部
     return {
       delta: (top.top - safeTop) * cssPerPx,
-      bottomCrop,
       lineHeight: lineOf(topHeight),
       linePitch,
       bands: bands.length,
@@ -1269,14 +1253,13 @@ async function measureLineByPixels(
     const d1 = bands[1].top - safeTop
     if (Math.abs(d1 - pitchPx) <= pitchPx * 0.25) cutPx = pitchPx - d1
   }
-  if (Number.isFinite(cutPx) && cutPx <= 1.5) {
-    return { delta: 0, bottomCrop, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
+  if (Number.isFinite(cutPx) && Math.abs(cutPx) <= 1.5) {
+    return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
   }
   if (Number.isFinite(cutPx) && cutPx < pitchPx * 0.5) {
     // 切掉不到一半：往回滚一点把这一行露全
     return {
       delta: -cutPx * cssPerPx,
-      bottomCrop,
       lineHeight: lineOf(topHeight),
       linePitch,
       bands: bands.length,
@@ -1295,7 +1278,6 @@ async function measureLineByPixels(
     if (next) {
       return {
         delta: (next.top - safeTop) * cssPerPx,
-        bottomCrop,
         lineHeight: lineOf(typical),
         linePitch,
         bands: bands.length,
@@ -1306,7 +1288,6 @@ async function measureLineByPixels(
     if (Number.isFinite(cutPx)) {
       return {
         delta: -cutPx * cssPerPx,
-        bottomCrop,
         lineHeight: lineOf(topHeight),
         linePitch,
         bands: bands.length,
@@ -1316,14 +1297,15 @@ async function measureLineByPixels(
     }
     return null
   }
-  return { delta: 0, bottomCrop, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
+  // 没有下一行就无法判断贴边文字是否只露出半行，不能把它锁定为已对齐。
+  if (!Number.isFinite(cutPx)) return null
+  return { delta: 0, lineHeight: lineOf(topHeight), linePitch, bands: bands.length, topPx: 0, imgHeight: h }
 }
 
-/** 顶行是否已经贴齐。顶行只剩 ≤2px 残影时也认作对齐，避免字形框略高于行距时一直往上追。 */
+/** 只有顶行边界真正贴齐时才停止；可见的残行仍需继续校正。 */
 function isLineAligned(state: LineInfo): boolean {
   if (!state.found || !Number.isFinite(state.lineTop)) return false
-  if (Math.abs(state.lineTop) < 1) return true
-  return state.lineTop < 0 && state.lineTop + state.lineHeight <= 2
+  return Math.abs(state.lineTop) < 0.75
 }
 
 /** 测量正文行边界，滚动对齐顶行并裁掉底部未完整显示的行。 */
@@ -1343,14 +1325,6 @@ async function runLineSnap(): Promise<void> {
   try {
     const state = await measureLine(el, null)
     if (!state) return
-    if (Number.isFinite(lineSnapMotionOriginY)) {
-      const stoppedAtOrigin = Math.abs(state.scrollY - lineSnapMotionOriginY) < 0.5
-      lineSnapMotionOriginY = Number.NaN
-      if (stoppedAtOrigin) {
-        lineSnapSettledY = state.scrollY
-        return
-      }
-    }
     // 用户正在滚：记下位置，等停稳（DOM / 截屏两条路共用）
     if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5) {
       lineSnapLastScrollY = state.scrollY
@@ -1365,22 +1339,23 @@ async function runLineSnap(): Promise<void> {
       if (now - lineSnapPixelAt < 600) return
       lineSnapPixelAt = now
 
-      // 截屏分析：真实行距来自 lastKnownPitch
-      const px = await measureLineByPixels(el, state.viewport, 0, 0, lastKnownPitch)
+      // 当前视口能看到相邻行，直接从截图量行距；隐藏的 DOM 文字层行距不可靠。
+      const px = await measureLineByPixels(el, state.viewport)
       if (!px) {
 
         return
       }
       if (Math.abs(px.delta) < 0.75) {
-        lineSnapBottomCrop.value = px.bottomCrop
         lineSnapSettledY = state.scrollY
 
         return
       }
       if (state.scrollY === lineSnapSettledY) return
-      const delta = Math.max(-state.viewport, Math.min(px.delta, state.viewport))
+      const target = px.delta < 0 && state.scrollY + px.delta < 0.5
+        ? px.linePitch + px.delta
+        : px.delta
+      const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
       lineSnapMovingUntil = Date.now() + 450
-      lineSnapMotionOriginY = state.scrollY
       await measureLine(el, delta, true)
       lineSnapLastScrollY = Number.NaN
       lineSnapSettledY = Number.NaN
@@ -1389,7 +1364,6 @@ async function runLineSnap(): Promise<void> {
     }
     // 已贴齐（顶行顶边距视口顶部 <1px）：锁定位置停手，不再重复滚
     if (isLineAligned(state)) {
-      lineSnapBottomCrop.value = state.bottomCrop
       lineSnapSettledY = state.scrollY
 
       return
@@ -1403,10 +1377,10 @@ async function runLineSnap(): Promise<void> {
     let target = state.lineTop
     if (state.lineTop < 0 && Number.isFinite(state.nextTop) && state.nextTop > 0) {
       target = Math.abs(state.lineTop) <= Math.abs(state.nextTop) ? state.lineTop : state.nextTop
+      if (state.scrollY + target < 0.5) target = state.nextTop
     }
     const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
     lineSnapMovingUntil = Date.now() + 450
-    lineSnapMotionOriginY = state.scrollY
     await measureLine(el, delta, true)
     lineSnapLastScrollY = Number.NaN
     lineSnapSettledY = Number.NaN
@@ -1577,7 +1551,6 @@ function recordHistory(url: string): void {
 }
 
 function onNavigated(): void {
-  lineSnapBottomCrop.value = 0
   lineSnapSettledY = Number.NaN
   scheduleLineSnap(300)
   const url = webview.value?.getURL?.()
@@ -1593,7 +1566,6 @@ function onNavigated(): void {
 function onStartLoading(): void {
   loading.value = true
   loadError.value = ''
-  lineSnapBottomCrop.value = 0
 }
 
 function onStopLoading(): void {
@@ -1962,8 +1934,9 @@ onUnmounted(() => {
         allowpopups
         :style="{
           background: settings.textOnly ? 'transparent' : 'var(--white)',
-          clipPath: settings.lineSnap && !settings.autoScroll && lineSnapBottomCrop > 0
-            ? `inset(0 0 ${lineSnapBottomCrop}px 0)`
+          minHeight: settings.lineSnap ? '320px' : '0',
+          clipPath: settings.lineSnap && lineSnapClipHeight > 0
+            ? `inset(0 0 calc(100% - ${lineSnapClipHeight}px) 0)`
             : 'none'
         }"
         @dom-ready="onDomReady"
@@ -1981,7 +1954,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 自定义边缘缩放热区（透明窗口不支持系统级边缘缩放） -->
-    <ResizeEdges />
+    <!-- 单行专注由行高控制窗口尺寸，不提供手动缩放热区 -->
+    <ResizeEdges v-if="!settings.lineSnap" />
   </div>
 </template>
