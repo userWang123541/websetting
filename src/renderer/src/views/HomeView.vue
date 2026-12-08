@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { settings, updateSettings } from '../store'
+import { closeWindow, hideWindow } from '../windowControl'
+import appIcon from '../assets/qingyue-icon.png'
 
 /** 首页：网址/搜索 + 微信读书入口 + 我的站点 + 最近阅读。此页与设置/我的共用同一个面板窗口。
  *  版式依据 docs/design/首页微信读书-方案C-极简工具.html。 */
@@ -36,36 +38,27 @@ function isWereadUrl(url: string): boolean {
   }
 }
 
-function readMySites(): MySite[] {
+/** 读出站点列表；老数据里残留的微信读书入口会顺手清掉并写回。 */
+function loadMySites(): MySite[] {
   const raw = localStorage.getItem(MY_SITES_KEY)
-  let sites: MySite[] = []
-  if (raw !== null) {
+  let parsed: unknown[] = []
+  if (raw) {
     try {
-      const parsed: unknown = JSON.parse(raw)
-      if (Array.isArray(parsed)) {
-        sites = parsed.filter(
-          (item): item is MySite =>
-            !!item && typeof item.name === 'string' && typeof item.url === 'string' && /^https?:\/\//i.test(item.url)
-        )
-      }
+      const value: unknown = JSON.parse(raw)
+      if (Array.isArray(value)) parsed = value
     } catch {
-      sites = []
+      parsed = []
     }
   }
-  // 微信读书已成为首页独立模块：从「我的站点」里移除，避免两处入口重复
-  return sites.filter((site) => !isWereadUrl(site.url))
-}
-/** 读出站点列表；若老数据里残留微信读书，顺手把清理后的结果写回。 */
-function loadMySites(): MySite[] {
-  const sites = readMySites()
-  let before: unknown[] = []
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(MY_SITES_KEY) ?? '[]')
-    if (Array.isArray(parsed)) before = parsed
-  } catch {
-    before = []
-  }
-  if (before.length !== sites.length) localStorage.setItem(MY_SITES_KEY, JSON.stringify(sites))
+  const sites = parsed.filter(
+    (item): item is MySite =>
+      !!item && typeof item === 'object' &&
+      typeof (item as MySite).name === 'string' &&
+      typeof (item as MySite).url === 'string' &&
+      /^https?:\/\//i.test((item as MySite).url) &&
+      !isWereadUrl((item as MySite).url)
+  )
+  if (parsed.length !== sites.length) localStorage.setItem(MY_SITES_KEY, JSON.stringify(sites))
   localStorage.removeItem(LEGACY_DEFAULT_REMOVED_KEY)
   return sites
 }
@@ -536,22 +529,16 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
-function hide(): void {
-  void window.api.windowControl('hide')
-}
-
-function close(): void {
-  void window.api.windowControl('close')
-}
 </script>
 
 <template>
   <div class="panel">
     <header class="panel-head drag">
+      <img class="head-app-icon" :src="appIcon" alt="" aria-hidden="true" />
       <span class="head-label">首页</span>
       <span class="head-spacer" />
-      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
-      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="closeWindow">×</button>
     </header>
 
     <main class="web-home home-v2 no-drag">

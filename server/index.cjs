@@ -4,7 +4,7 @@
  *
  * 复刻 Thief 7.2.1 客户端所依赖的服务端契约：
  *   /api/user/code        发送验证码
- *   /api/user/register    注册（赠送 1 天体验会员）
+ *   /api/user/register    注册（赠送三天体验会员）
  *   /api/user/login       登录
  *   /api/user/logout      退出登录（服务端吊销 token）
  *   /api/user/check_token 校验 token（服务端判定 VIP 是否到期）
@@ -38,7 +38,7 @@ const { qrPng } = require('./qr.cjs')
 
 const PORT = Number(process.env.AUTH_PORT || 18921)
 const DATA_FILE = process.env.AUTH_DATA_FILE || path.join(__dirname, 'data', 'db.json')
-const TRIAL_MS = 24 * 60 * 60 * 1000 // 免费体验 1 天
+const TRIAL_MS = 3 * 24 * 60 * 60 * 1000
 
 // 套餐：type -> { name, price(分), days, permanent? }
 // 与客户端「我的」页套餐列表保持一致，避免展示价格与实际下单/到账时长不符。
@@ -238,7 +238,7 @@ async function handle(req, res) {
     return ok(res, { phone, expire: 300, dev_code: code })
   }
 
-  // ---- 注册：赠送 1 天体验会员 ----
+  // ---- 注册：赠送三天体验会员 ----
   if (p === '/api/user/register' && req.method === 'POST') {
     const account = String(b.account || '').trim()
     const passwd = String(b.passwd || '')
@@ -262,7 +262,7 @@ async function handle(req, res) {
       vip_end_time: 0,
       points: 0
     }
-    // 新用户注册获得 1 天会员体验资格（与 Thief 注册页文案一致）
+    // 新用户注册获得三天会员体验资格。
     user.is_vip = 1
     user.vip_end_time = now() + TRIAL_MS
     db.users[account] = user

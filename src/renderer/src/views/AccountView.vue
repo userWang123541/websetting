@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { auth, authApi, authStatus, flashAuth } from '../auth'
+import { closeWindow, hideWindow } from '../windowControl'
 import { formatRemain } from '../../../shared/auth'
-import type { AuthServerInfo } from '../../../shared/api'
+import appIcon from '../assets/qingyue-icon.png'
 
 type Mode = 'login' | 'register'
 
@@ -18,7 +19,6 @@ const plans = [
   { type: 2, name: '年卡', price: '17.90', days: 365 },
   { type: 3, name: '永久卡', price: '29.90', days: 0 }
 ]
-const serverInfo = ref<AuthServerInfo | null>(null)
 const vipRemain = ref('')
 
 const canSubmit = computed(() => {
@@ -32,10 +32,6 @@ function tick(): void {
 }
 
 let tickTimer: number | null = null
-
-async function refreshMeta(): Promise<void> {
-  serverInfo.value = await window.api.authServerStatus()
-}
 
 async function sendCode(): Promise<void> {
   if (countdown.value > 0) return
@@ -110,23 +106,10 @@ async function confirmPay(): Promise<void> {
   }
 }
 
-async function toggleServer(): Promise<void> {
-  await window.api.authServerControl(serverInfo.value?.running ? 'stop' : 'start')
-  await refreshMeta()
-}
 
-function hide(): void {
-  void window.api.windowControl('hide')
-}
-
-function close(): void {
-  void window.api.windowControl('close')
-}
-
-onMounted(async () => {
+onMounted(() => {
   tick()
   tickTimer = window.setInterval(tick, 1000)
-  await refreshMeta()
 })
 
 onUnmounted(() => {
@@ -138,27 +121,31 @@ onUnmounted(() => {
 <template>
   <div class="panel account-panel">
     <svg class="sprite" aria-hidden="true">
-      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></symbol>
-      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></symbol>
-      <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3" /><path d="M10 5.5h4M11 18.5h2" /></symbol>
-      <symbol id="i-code" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" /></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" /></symbol>
     </svg>
 
     <header v-if="auth.is_login" class="panel-head drag">
+      <img class="head-app-icon" :src="appIcon" alt="" aria-hidden="true" />
       <span class="head-label">我的</span>
       <span class="head-spacer" />
-      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
-      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="closeWindow">×</button>
     </header>
 
     <header v-if="!auth.is_login" class="login-window-bar drag">
       <span class="head-spacer" />
-      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
-      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="closeWindow">×</button>
     </header>
 
     <main v-if="!auth.is_login" class="login-page">
+      <div class="login-brand">
+        <img class="login-brand-icon" :src="appIcon" alt="轻阅图标" />
+        <div class="login-brand-copy">
+          <h1>轻阅</h1>
+          <p>轻量网页阅读，随时打开与收起</p>
+        </div>
+      </div>
       <div class="mode-tabs no-drag" aria-label="登录或注册">
         <button :class="{ active: mode === 'login' }" type="button" @click="mode = 'login'">登录</button>
         <button :class="{ active: mode === 'register' }" type="button" @click="mode = 'register'">注册</button>
@@ -202,19 +189,9 @@ onUnmounted(() => {
         </button>
 
         <button class="btn primary block login-submit" type="submit" :disabled="!canSubmit || authStatus.busy">
-          {{ mode === 'login' ? '登录' : '注册并领取 1 天体验' }}
+          {{ mode === 'login' ? '登录' : '注册并领取三天体验' }}
         </button>
-
-        <div class="login-foot">
-          <div class="login-hint">账号密码登录 · 新用户注册送 1 天会员</div>
-        </div>
       </form>
-
-      <div class="server-line">
-        <span class="server-dot" :class="{ off: !serverInfo?.running }" />
-        <span>本地服务 {{ serverInfo?.running ? '运行中' : '未启动' }} · 端口 {{ serverInfo?.port || '—' }}</span>
-        <button class="server-toggle" type="button" @click="toggleServer">{{ serverInfo?.running ? '停止' : '启动' }}</button>
-      </div>
     </main>
 
     <main v-else class="content account-content">

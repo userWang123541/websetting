@@ -1,12 +1,11 @@
 import { AUTH_IPC } from './auth'
 
-export type WindowKind = 'setting' | 'web' | 'account'
-export type ViewKind = Exclude<WindowKind, 'setting' | 'account'>
+/** 窗口种类：web = 阅读窗口；account = 面板窗口（首页/设置/我的共用，内部切路由） */
+export type WindowKind = 'web' | 'account'
 export type WindowCommand =
   | 'boss'
   | 'show'
   | 'toolbar'
-  | 'show-toolbar'
   | 'focus-web'
   | 'one-line-on'
   | 'one-line-off'
@@ -54,8 +53,6 @@ export interface AppSettings {
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
-  /** 点击关闭按钮时的默认动作 */
-  closeAction: 'ask' | 'quit' | 'tray'
   /** 首页是否显示「最近」阅读历史记录 */
   showHistory: boolean
   /** 本地用户服务端口；改地址后需重启应用 */
@@ -64,14 +61,6 @@ export interface AppSettings {
   authAutoStart: boolean
   settingsVersion: number
   bounds: Partial<Record<WindowKind, WindowBounds>>
-}
-
-export const VIEW_WINDOWS: ViewKind[] = ['web']
-
-export const WINDOW_LABEL: Record<WindowKind, string> = {
-  setting: '网页设置',
-  web: '网页设置',
-  account: '账号中心'
 }
 
 /** Electron accelerator 用 Return 表示回车；设置里保留用户熟悉的 Enter。 */
@@ -105,7 +94,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   opacity: 0.96,
   alwaysOnTop: true,
   hideOnBlur: true,
-  closeAction: 'ask',
   showHistory: true,
   authPort: 18921,
   authAutoStart: true,
@@ -120,17 +108,14 @@ export const IPC = {
   settingsChanged: 'webpage-setting:settings-changed',
   command: 'webpage-setting:command',
   windowOpen: 'webpage-setting:window-open',
-  panelNavigate: 'webpage-setting:panel-navigate',
   panelRoute: 'webpage-setting:panel-route',
   windowControl: 'webpage-setting:window-control',
   quitChoice: 'webpage-setting:quit-choice',
-  windowResize: 'webpage-setting:window-resize',
   windowResizeBy: 'webpage-setting:window-resize-by',
   windowMoveBy: 'webpage-setting:window-move-by',
   /** 渲染层 → 主进程：一行模式把阅读窗口压到指定高度（DIP） */
   oneLineFit: 'webpage-setting:one-line-fit',
   debugLog: 'webpage-setting:debug-log',
-  setOpacity: 'webpage-setting:set-opacity',
   fetchTitle: 'webpage-setting:fetch-title',
   wereadStateGet: 'webpage-setting:weread-state-get',
   wereadState: 'webpage-setting:weread-state',

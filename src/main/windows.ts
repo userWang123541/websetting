@@ -3,17 +3,17 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace } from './mousehook'
-import { IPC, DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN, VIEW_WINDOWS, WINDOW_LABEL } from '../shared'
+import { IPC, DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
 import type { AppSettings, PanelPath, WindowBounds, WindowCommand, WindowKind } from '../shared'
 
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
 const PRELOAD_JS = path.join(__dirname, '../preload/index.js')
 const DEV_URL = process.env.ELECTRON_RENDERER_URL
+const WINDOW_TITLE = '轻阅'
 
+/** 各窗口的默认尺寸。不设最小尺寸：窗口本身是 frameless+transparent，系统级边缘
+ *  缩放不可用（见 WebView 的自定义边缘缩放），这里不再额外限制。 */
 const BASE: Record<WindowKind, { width: number; height: number }> = {
-  // 两个窗口都不设最小尺寸：窗口本身是 frameless+transparent，系统级边缘缩放
-  // 不可用（见 WebView 的自定义边缘缩放），这里不再额外限制
-  setting: { width: 500, height: 700 },
   web: { width: 1000, height: 700 },
   account: { width: 480, height: 660 }
 }
@@ -33,6 +33,16 @@ let oneLinePrevHeight: number | null = null
 let oneLineActive = false
 /** 当前专注模式高度：显示/唤醒窗口时要还原，不能被旧 bounds 覆盖。 */
 let oneLineTargetHeight: number | null = null
+/** 最近一次 setBounds 后系统实际给的高度：透明无边框窗口有最小高度（实测 38 DIP），
+ *  目标高度比它小时会被系统抬高，之后所有「保持高度」的比较都以实际值为准。 */
+let oneLineAppliedHeight: number | null = null
+/** applyOneLineHeight 正在 setBounds：此时触发的 resize 事件不必再压一次。 */
+let oneLineApplying = false
+
+/** 单行专注下阅读窗口应保持的高度（DIP）；非单行模式返回 null。 */
+export function getOneLineHeight(): number | null {
+  return oneLineActive ? oneLineAppliedHeight ?? oneLineTargetHeight : null
+}
 
 /**
  * 登录门禁：窗口层统一拦截。未登录时所有主界面窗口（网页/设置）都会被
@@ -50,12 +60,10 @@ function canOpenWindow(kind: WindowKind): boolean {
   return kind === 'account' || !accessGate || accessGate(kind)
 }
 
-/** 登录态失效/退出时销毁浏览窗口，防止遗留的 webview 内容被重新显示。 */
+/** 登录态失效/退出时销毁阅读窗口，防止遗留的 webview 内容被重新显示。 */
 export function closeRestrictedWindows(): void {
-  for (const kind of ['web', 'setting'] as const) {
-    const win = windows.get(kind)
-    if (win && !win.isDestroyed()) win.destroy()
-  }
+  const win = getWindow('web')
+  if (win && !win.isDestroyed()) win.destroy()
 }
 
 /** Windows 上 win.show()/moveTop() 会用 HWND_TOP 重新插入 z-order，顺手清掉 WS_EX_TOPMOST。
@@ -72,21 +80,19 @@ function assertAlwaysOnTop(win: BrowserWindow): void {
 }
 
 /**
- * 网页窗口默认置顶（alwaysOnTop），设置窗口是普通窗口：两者位置几乎重合
- * （都默认屏幕底部居中），设置窗口会被网页窗口整个盖住。用户从托盘打开
- * 「网页设置」或按设置窗口键时，看起来就是「点了没反应/打不开」。
- * 因此把设置窗口临时提到与网页窗口同一置顶层的最上面；隐藏时再恢复普通
- * 层级（见 hide 事件），避免它一直压住别的程序。
+ * 面板窗口（首页/设置/我的）默认置顶层级比阅读窗口低，两者位置几乎重合时会被
+ * 阅读窗口整个盖住，用户看起来就是「点了没反应/打不开」。改由面板获得焦点时
+ * 临时把它提到同一置顶层的最上面；隐藏时再恢复普通层级（见 hide 事件）。
  */
-function raiseSettingWindow(setting: BrowserWindow): void {
-  if (setting.isDestroyed()) return
+function raisePanelWindow(panel: BrowserWindow): void {
+  if (panel.isDestroyed()) return
   const web = getWindow('web')
   if (!web || web.isDestroyed() || !web.isVisible() || !getSettings().alwaysOnTop) return
   try {
     // 与 assertAlwaysOnTop 同理：先关再开才会真正重新 SetWindowPos 并插到置顶层顶部。
     // 不再调用 moveTop()：它用 HWND_TOP 重排，可能把刚设置的置顶属性又清掉。
-    setting.setAlwaysOnTop(false)
-    setting.setAlwaysOnTop(true, 'floating')
+    panel.setAlwaysOnTop(false)
+    panel.setAlwaysOnTop(true, 'floating')
   } catch {
     /* 某些平台不支持该 level */
   }
@@ -149,11 +155,9 @@ export function handleOutsideClick(x: number, y: number): void {
   }
   if (trace) console.log('[click] 执行隐藏')
   logTrace(`[click-hide] 点击(${Math.round(x)},${Math.round(y)}) 在窗口外 -> 隐藏网页窗口`)
-  // 只有网页（阅读）窗口随「点击别处」消失；面板/设置窗口不跟着隐藏。
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (win?.isVisible()) win.hide()
-  }
+  // 只有网页（阅读）窗口随「点击别处」消失；面板窗口不跟着隐藏。
+  const win = getWindow('web')
+  if (win?.isVisible()) win.hide()
   bossHidden = true
   // 广播 boss：阅读窗口收工具条、停自动滚动；面板页不监听该命令，无副作用
   sendCommand('boss')
@@ -161,10 +165,10 @@ export function handleOutsideClick(x: number, y: number): void {
 
 function onWebBlur(win: BrowserWindow): void {
   // 失焦时重新压住置顶，避免被点击的其它程序盖住（隐藏与否交给鼠标点击回调）。
-  // 例外：设置窗口被主动提到最前时（用户刚从托盘打开它），不要把网页窗口再压回
-  // 它上面，否则设置窗口刚显示又被盖住。
-  const setting = getWindow('setting')
-  if (setting?.isVisible() && setting.isAlwaysOnTop()) return
+  // 例外：面板窗口被主动提到最前时（用户刚从托盘打开它），不要把网页窗口再压回
+  // 它上面，否则面板刚显示又被盖住。
+  const panel = getWindow('account')
+  if (panel?.isVisible() && panel.isAlwaysOnTop()) return
   assertAlwaysOnTop(win)
 }
 
@@ -180,9 +184,6 @@ export function setQuitting(value: boolean): void {
 
 export function requestAppQuit(win: BrowserWindow): void {
   if (quitting) return
-  const closeAction = getSettings().closeAction
-  if (closeAction === 'quit') return app.quit()
-  if (closeAction === 'tray') return hideAll()
   if (quitDialog && !quitDialog.isDestroyed()) {
     quitDialog.focus()
     return
@@ -219,12 +220,10 @@ export function requestAppQuit(win: BrowserWindow): void {
   else void modal.loadFile(RENDERER_HTML, { hash: '/quit' })
 }
 
-export function resolveAppQuit(choiceWindow: BrowserWindow, choice: 'cancel' | 'quit' | 'tray', remember: boolean): void {
+export function resolveAppQuit(choiceWindow: BrowserWindow, choice: 'cancel' | 'quit'): void {
   if (choiceWindow !== quitDialog || choiceWindow.isDestroyed()) return
   choiceWindow.close()
-  if (remember && choice !== 'cancel') setSettings({ closeAction: choice })
   if (choice === 'quit') app.quit()
-  else if (choice === 'tray') hideAll()
 }
 
 export function getWindow(kind: WindowKind): BrowserWindow | undefined {
@@ -254,20 +253,6 @@ export function broadcastToAll(channel: string, payload: unknown): void {
 
 export function sendCommand(command: WindowCommand): void {
   broadcast(IPC.command, command)
-}
-
-/**
- * 托盘「显示工具条」：先把网页窗口从老板键隐藏态恢复并聚焦，再展开顶部工具条。
- * 新建窗口时渲染层的 onCommand 监听要等 store 初始化后才注册，命令可能丢失，
- * 因此补发两次（show-toolbar 是幂等的「只展开、不切换」）。
- */
-export function showWebToolbar(): void {
-  showAll()
-  focusWindow('web')
-  const show = (): void => sendCommand('show-toolbar')
-  show()
-  setTimeout(show, 250)
-  setTimeout(show, 900)
 }
 
 /** 矩形是否与任意显示器的屏幕范围有重叠（哪怕 1px）。
@@ -381,14 +366,7 @@ function initialBounds(kind: WindowKind): WindowBounds {
     saved.width > 0 &&
     saved.height > 0
   ) {
-    const rect = {
-      x: saved.x,
-      y: saved.y,
-      width: kind === 'setting' ? Math.min(saved.width, base.width) : saved.width,
-      // 设置窗口内容较多，高度不允许低于默认值，否则一打开就出现滚动条。
-      // 用户手动拖得更高时保留其高度，拖矮过的值则提升回默认高度。
-      height: kind === 'setting' ? Math.max(saved.height, base.height) : saved.height
-    }
+    const rect = { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
     // 一行模式：用上次自动测得的高度打开；
     // 正常高度仍保存在 saved.height 里，关掉开关时可还原。
     if (
@@ -396,12 +374,11 @@ function initialBounds(kind: WindowKind): WindowBounds {
       getSettings().lineSnap &&
       typeof saved.oneLineHeight === 'number' &&
       saved.oneLineHeight >= 16 &&
-      saved.oneLineHeight <= 160
+      saved.oneLineHeight <= 400
     ) {
       rect.height = saved.oneLineHeight
     }
     // 位置原样恢复，一个像素都不动（停靠在屏幕边缘/压住任务栏的形态也保留）；
-    // 尺寸按上面的规则处理：设置窗口宽度封顶、高度保底，其余窗口原样恢复
     if (touchesAnyDisplay(rect)) return { ...rect }
     // 显示器被拔掉 / 分辨率大改导致位置在所有屏幕上完全看不到：
     // 钳回主屏工作区，保证能看见、能拖动
@@ -464,7 +441,7 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
       if (win.isDestroyed()) return
       const bounds = win.getBounds()
       // 防自锁：退化到极小的窗口（误拖窗口边缘/把手）不保存，避免重启后
-      // 找不到内容。网页设置窗口允许保存小条形态（用户会把它当底部悬浮条用）。
+      // 找不到内容。阅读窗口允许保存小条形态（用户会把它当底部悬浮条用）。
       const minW = kind === 'web' ? 80 : 320
       const minH = kind === 'web' ? 40 : 240
       if (bounds.width < minW || (bounds.height < minH && !(kind === 'web' && oneLineActive))) {
@@ -499,28 +476,27 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   if (existing) {
     if (!existing.isVisible()) existing.show()
     existing.focus()
-    if (kind === 'setting') raiseSettingWindow(existing)
     return existing
   }
 
   const settings = getSettings()
-  const isSetting = kind === 'setting'
-  // 账号中心是普通面板窗口：不置顶、不在老板键隐藏/恢复的浏览窗口之列
   const isAccount = kind === 'account'
-  const isPanel = isSetting || isAccount
+  const isPanel = isAccount
   const win = new BrowserWindow({
     ...initialBounds(kind),
-    title: WINDOW_LABEL[kind],
-    icon: path.join(app.getAppPath(), 'resources/icon.png'),
+    title: WINDOW_TITLE,
+    icon: path.join(app.getAppPath(), 'resources/qingyue-icon.png'),
     frame: false,
     roundedCorners: isPanel,
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: isPanel,
-    resizable: kind !== 'web' || !settings.lineSnap,
-    // 显式解除系统最小尺寸：Windows 对 frameless+transparent+resizable 窗口
-    // 仍会按窗口样式施加一个隐含最小高度（实测约 71px ≈ 两行），导致一行模式
-    // 的 setBounds({height:24}) 被系统钳回去。必须显式设为 0 才能真正压到一行。
+    // 网页窗口始终保持 resizable：setResizable(false) 在 Windows 上会把窗口的最小/最大
+    // 尺寸钉成当前值，之后程序式改尺寸与系统记录打架，显示/唤醒时窗口被弹回旧尺寸。
+    // 单行专注的「只能改宽度」由自定义缩放热区 + windowResizeBy 保证，不靠它。
+    resizable: true,
+    // 显式解除系统最小尺寸：Windows 对 frameless+transparent 窗口
+    // 仍会按窗口样式施加一个隐含最小高度，必须显式设为 0 才能尽量压低。
     minWidth: 0,
     minHeight: 0,
     movable: true,
@@ -561,10 +537,6 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
       win.show()
-      if (isSetting) {
-        raiseSettingWindow(win)
-        win.focus()
-      }
       // 一行模式开关在重启前就是开的：subscribe 只在「变化」时触发，
       // 启动不会触发，所以这里补一次进入。渲染层 onCommand 监听要等挂载后才注册，
       // 延迟多补几次确保命令不丢。
@@ -572,7 +544,7 @@ export function createWindow(kind: WindowKind): BrowserWindow {
         setTimeout(() => applyOneLineMode(true), 300)
         setTimeout(() => applyOneLineMode(true), 900)
       }
-      console.log('[webpage-setting] 窗口已就绪:', kind)
+      console.log('[轻阅] 窗口已就绪:', kind)
     }
   })
 
@@ -594,37 +566,35 @@ export function createWindow(kind: WindowKind): BrowserWindow {
   // 隐藏瞬间记下精确矩形：show() 之后系统可能把窗口挪进任务栏区域
   win.on('hide', () => {
     const bounds = win.getBounds()
+    const oneLine = getOneLineHeight()
     // 一行模式下保持行高：隐藏时若还没量到行高（启动早期），别把普通高度
     // 记进缓存，否则下次显示会被 restoreHiddenBounds 还原成高窗口。
-    hiddenBounds.set(
-      kind,
-      kind === 'web' && oneLineActive && oneLineTargetHeight !== null
-        ? { ...bounds, height: oneLineTargetHeight }
-        : bounds
-    )
-    // 设置窗口显示时被临时提到置顶层（见 raiseSettingWindow）；隐藏后恢复普通
+    hiddenBounds.set(kind, kind === 'web' && oneLine !== null ? { ...bounds, height: oneLine } : bounds)
+    // 面板窗口显示时被临时提到置顶层（见 raisePanelWindow）；隐藏后恢复普通
     // 层级，否则下次单独显示会压住其它程序
     if (isPanel) win.setAlwaysOnTop(false)
   })
-  // move/resize 是任何位置变化（含自定义拖把手/边缘缩放的程序式移动）都会
-  // 触发的事件；moved/resized 部分平台只在拖拽结束时发。两组都挂，防抖落盘。
+  // move/resize 在任何位置变化（含自定义边缘缩放的程序式移动）都会触发，
+  // 两种事件都挂是为了跨平台兜底；防抖落盘。
   win.on('move', () => scheduleSaveBounds(kind, win))
-  win.on('resize', () => scheduleSaveBounds(kind, win))
-  win.on('moved', () => scheduleSaveBounds(kind, win))
-  win.on('resized', () => scheduleSaveBounds(kind, win))
+  // 单行专注下任何原因造成的高度变化（系统改写、旧 bounds 还原）都立即压回去
+  win.on('resize', () => {
+    scheduleSaveBounds(kind, win)
+    enforceOneLineHeight(kind, win)
+  })
   if (!isPanel) {
     win.on('show', () => {
       assertAlwaysOnTop(win)
       // webview guest 在窗口 hide/show 后会失去原生输入焦点（网页区点不动、
       // 滚轮失效），任何显示路径都要补一次 guest focus；挂在 show 事件上
-      // 才能覆盖托盘/focusWindow 等不经过 showAll 的路径。
+      // 才能覆盖托盘等不经过 showAll 的路径。
       scheduleGuestRefocus(win)
     })
     win.on('blur', () => onWebBlur(win))
   } else {
-    // 任何方式拿到焦点（托盘、设置窗口键、任务栏图标）都要压过置顶的
-    // 网页窗口，否则焦点在设置窗口上、画面却还是网页窗口，看起来就是打不开
-    win.on('focus', () => raiseSettingWindow(win))
+    // 任何方式拿到焦点（托盘、任务栏图标）都要压过置顶的网页窗口，
+    // 否则焦点在面板上、画面却还是网页窗口，看起来就是打不开
+    win.on('focus', () => raisePanelWindow(win))
   }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -673,44 +643,21 @@ export function openPanel(path: PanelPath): void {
   setTimeout(sendRoute, 800)
 }
 
-export function focusWindow(kind: WindowKind): void {
-  // 托盘点击本身位于所有窗口之外，短免疫期避免刚打开的页面被同一次点击立即隐藏。
-  immuneUntil = Date.now() + 350
-  bossHidden = false
-  const win = createWindow(kind)
-  if (!win.isVisible()) win.show()
-  // 锁屏/唤醒/显示器热插拔后旧坐标可能已经不在任何屏幕上，先钳回可见区
-  ensureOnScreen(win)
-  enforceOneLineHeight(kind, win)
-  win.focus()
-  if (kind === 'setting') {
-    raiseSettingWindow(win)
-    // 聚焦瞬间网页窗口可能因 blur 重新压顶（见 onWebBlur）；这一轮结束后再提一次
-    setTimeout(() => {
-      if (!win.isDestroyed() && win.isVisible()) raiseSettingWindow(win)
-    }, 80)
-  }
-}
-
 export function hideAll(): void {
   const trace = process.env.WEBPAGE_SETTING_CLICK_TRACE === '1'
   const t0 = Date.now()
   logTrace('[hide] hideAll begin')
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (win) {
-      const t = trace ? Date.now() : 0
-      win.hide()
-      if (trace && Date.now() - t > 100) {
-        console.log('[perf] hide(' + kind + ') 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
-      }
+  const web = getWindow('web')
+  if (web) {
+    const t = trace ? Date.now() : 0
+    web.hide()
+    if (trace && Date.now() - t > 100) {
+      console.log('[perf] hide(web) 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
     }
   }
-  // 设置窗口一起收起：否则 anyVisible 恒为 true，每次点击都重复执行隐藏，
-  // 而且点「别的程序」后设置窗口还挂在最前面挡视线。点进设置窗口本身不隐藏
+  // 面板窗口一起收起：否则 anyVisible 恒为 true，每次点击都重复执行隐藏，
+  // 而且点「别的程序」后面板还挂在最前面挡视线。点进面板本身不隐藏
   // （坐标落在窗口内会被 handleOutsideClick 忽略）。
-  const setting = getWindow('setting')
-  if (setting?.isVisible()) setting.hide()
   const account = getWindow('account')
   if (account?.isVisible()) account.hide()
   bossHidden = true
@@ -770,35 +717,31 @@ export function showAll(): void {
   logTrace('[show] showAll begin')
   // 短免疫期只用于吸收「显示瞬间」的抖动；点击窗口外隐藏由坐标判断，不依赖焦点
   immuneUntil = Date.now() + 350
-  for (const kind of VIEW_WINDOWS) {
-    // 未登录时不创建/显示浏览窗口（否则登录窗口会被错误的 bounds 挪位）
-    if (!canOpenWindow(kind)) continue
+  // 未登录时不创建/显示阅读窗口（否则登录窗口会被错误的 bounds 挪位）
+  if (canOpenWindow('web')) {
     // 阅读窗口被销毁后，老板键仍需能重新创建并打开它
-    const win = getWindow(kind) ?? createWindow(kind)
-    const wasVisible = win.isVisible()
-    if (!wasVisible) {
+    const win = getWindow('web') ?? createWindow('web')
+    if (!win.isVisible()) {
       const t = trace ? Date.now() : 0
       win.show()
       if (trace && Date.now() - t > 100) {
-        console.log('[perf] show(' + kind + ') 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
+        console.log('[perf] show(web) 耗时', Date.now() - t, 'ms —— 偏慢，主线程在此期间不读管道')
       }
       // 只有从隐藏状态显示时才还原到隐藏前的位置（含压住任务栏的窄条形态）。
       // 窗口本来就可见（例如按 Alt+. 只是拉回前台）时不能还原：hiddenBounds 是
       // 上一次隐藏时的旧位置，可能在另一块显示器，会把用户刚拖到本机屏幕的窗口挪回去。
-      restoreHiddenBounds(kind, win)
+      restoreHiddenBounds('web', win)
     }
     // 锁屏/唤醒/显示器热插拔可能让旧坐标落到已失效的区域，显示前钳回可见区
     ensureOnScreen(win)
-    enforceOneLineHeight(kind, win)
-    logTrace(`[show] ${kind} bounds=${JSON.stringify(win.getBounds())}`)
+    enforceOneLineHeight('web', win)
+    logTrace(`[show] web bounds=${JSON.stringify(win.getBounds())}`)
   }
   applyOpacity()
   bossHidden = false
   sendCommand('show')
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (win) assertAlwaysOnTop(win)
-  }
+  const shown = getWindow('web')
+  if (shown) assertAlwaysOnTop(shown)
   if (trace && Date.now() - t0 > 100) {
     console.log('[perf] showAll 总耗时', Date.now() - t0, 'ms')
   }
@@ -806,20 +749,16 @@ export function showAll(): void {
   // 无响应）。必须让 guest webContents 自己 focus() 才能重新打通鼠标/滚轮路由，
   // 只聚焦宿主 webContents 无效。每条 show 路径都会触发 show 事件去补焦点，
   // 这里额外兜一次：窗口本来就可见（只是失焦）时不会触发 show 事件。
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (win?.isVisible()) scheduleGuestRefocus(win)
-  }
+  const web = getWindow('web')
+  if (web?.isVisible()) scheduleGuestRefocus(web)
   // 任务栏也是置顶窗口：显示瞬间它可能重新盖到上面（压在任务栏区域的窄条
   // 会「藏到任务栏下方」）。显示后补两次置顶，把窗口重新压回任务栏之上。
   const reassert = (): void => {
     if (!getSettings().alwaysOnTop) return
-    for (const kind of VIEW_WINDOWS) {
-      const win = getWindow(kind)
-      if (win?.isVisible()) {
-        assertAlwaysOnTop(win)
-        win.moveTop()
-      }
+    const win = getWindow('web')
+    if (win?.isVisible()) {
+      assertAlwaysOnTop(win)
+      win.moveTop()
     }
   }
   setTimeout(reassert, 120)
@@ -896,7 +835,7 @@ function movePointerToCenter(win: BrowserWindow): void {
   setCursorPosition(physical.x, physical.y)
 }
 
-/** 焦点在别的程序时，把网页设置窗口拉回前台并让鼠标指针回到窗口中心。 */
+/** 焦点在别的程序时，把轻阅窗口拉回前台并让鼠标指针回到窗口中心。 */
 export function restoreFocus(movePointer = true): void {
   const win = createWindow('web')
   showAll()
@@ -921,7 +860,7 @@ export function toggleBoss(): void {
   const web = getWindow('web')
   const visible = web ? web.isVisible() : !!getWindow('account')?.isVisible()
   if (visible && !bossHidden) hideAll()
-  else if (!canOpenWindow('web')) focusWindow('account')
+  else if (!canOpenWindow('web')) openPanel('/account')
   else showAll()
 }
 
@@ -936,9 +875,9 @@ export function applyOneLineMode(active: boolean): void {
   const win = getWindow('web')
   if (!win || win.isDestroyed()) return
   if (!active) {
-    win.setResizable(true)
     oneLineActive = false
     oneLineTargetHeight = null
+    oneLineAppliedHeight = null
     sendCommand('one-line-off')
     const restore = oneLinePrevHeight
     oneLinePrevHeight = null
@@ -950,7 +889,6 @@ export function applyOneLineMode(active: boolean): void {
     }
     return
   }
-  win.setResizable(false)
   // 网页窗口可能被隐藏（用户从设置面板点开关），先显示
   if (!win.isVisible()) showAll()
   if (oneLinePrevHeight === null) {
@@ -970,52 +908,64 @@ export function applyOneLineMode(active: boolean): void {
 }
 
 /**
- * 显示/唤醒窗口后重新压回一行高度。
- * show() 会用隐藏前的 bounds 还原窗口，一行模式下必须覆盖回去，否则用户
- * 点窗口外再唤出时又变回普通高窗口（看起来像开关没生效）。
+ * 把阅读窗口压回单行高度（目标值，或系统上次实际给的高度）。
+ * 单行模式下窗口高度只允许由 applyOneLineHeight 改写，其它来源的变化一律覆盖回去。
  */
 function enforceOneLineHeight(kind: WindowKind, win: BrowserWindow): void {
-  const target = oneLineTargetHeight
-  if (kind !== 'web' || !oneLineActive || target === null || win.isDestroyed()) return
+  if (kind !== 'web' || !oneLineActive || oneLineApplying || win.isDestroyed()) return
+  const target = oneLineAppliedHeight ?? oneLineTargetHeight
+  if (target === null) return
   const bounds = win.getBounds()
-  if (Math.abs(bounds.height - target) <= 4) return
+  if (Math.abs(bounds.height - target) <= 1) return
   win.setBounds({ ...bounds, height: target })
-  logTrace(`[one-line] 显示后重压 ${bounds.height} -> ${win.getBounds().height}`)
+  logTrace(`[one-line] 高度被改为 ${bounds.height}，压回 ${win.getBounds().height}`)
 }
 
 /**
  * 渲染层量出的一行文字高度（CSS px × 页面缩放 = DIP）回报入口。
- * 只在一行模式激活时生效；混合 DPI 双屏下 setBounds 可能被钳制，回读不符时补两次。
+ * 只在一行模式激活时生效；系统有最小高度时以实际拿到的高度为准，不反复重试。
  */
 export function applyOneLineHeight(height: number): void {
   const win = getWindow('web')
   if (!win || win.isDestroyed() || !oneLineActive || !Number.isFinite(height)) return
-  const target = Math.round(Math.min(160, Math.max(16, height)))
+  const target = Math.round(Math.min(400, Math.max(16, height)))
   oneLineTargetHeight = target
+  oneLineAppliedHeight = null
   // 记住实测行高：下次启动直接用这个高度打开，不再等网页测完再缩
   const allBounds = getSettings().bounds ?? {}
   const savedWeb = allBounds.web
   if (savedWeb && savedWeb.oneLineHeight !== target) {
     setSettings({ bounds: { ...allBounds, web: { ...savedWeb, oneLineHeight: target } } })
   }
-  // 隐藏期间量的行高：同步修正隐藏位置缓存，下次显示直接还原成行高，不闪一下高窗口
-  if (!win.isVisible()) {
-    const hidden = hiddenBounds.get('web')
-    if (hidden) hiddenBounds.set('web', { ...hidden, height: target })
-  }
   const apply = (): void => {
     if (win.isDestroyed() || !oneLineActive || oneLineTargetHeight !== target) return
     const bounds = win.getBounds()
-    if (bounds.height === target) return
-    win.setBounds({ ...bounds, height: target })
-    logTrace(`[one-line] 压窗口 目标=${target} 实际=${win.getBounds().height}`)
+    if (oneLineAppliedHeight !== null && bounds.height === oneLineAppliedHeight) return
+    if (oneLineAppliedHeight === null && bounds.height === target) {
+      oneLineAppliedHeight = target
+      return
+    }
+    oneLineApplying = true
+    try {
+      win.setBounds({ ...bounds, height: target })
+    } finally {
+      oneLineApplying = false
+    }
+    const actual = win.getBounds().height
+    // 系统只可能把窗口抬高（最小高度）；读回值比目标还小说明 setBounds 尚未生效，稍后重试
+    if (actual >= target) {
+      oneLineAppliedHeight = actual
+      // 隐藏期间量的行高：同步修正隐藏位置缓存，下次显示直接还原成行高，不闪一下高窗口
+      const hidden = hiddenBounds.get('web')
+      if (hidden) hiddenBounds.set('web', { ...hidden, height: actual })
+      if (actual !== target) logTrace(`[one-line] 目标 ${target} 被系统最小高度抬高到 ${actual}`)
+    }
+    logTrace(`[one-line] 压窗口 目标=${target} 实际=${actual}`)
   }
   apply()
   for (const delay of [120, 400]) {
     setTimeout(() => {
-      if (win.isDestroyed() || !oneLineActive || oneLineTargetHeight !== target) return
-      if (win.getBounds().height === target) return
-      apply()
+      if (!win.isDestroyed() && oneLineActive && oneLineTargetHeight === target && oneLineAppliedHeight === null) apply()
     }, delay)
   }
 }
@@ -1024,27 +974,19 @@ function applyOpacity(): void {
   // 去背景开启时窗口本身不压淡；透明度设成 1 会让透明窗口失效变黑，用 0.99
   const s = getSettings()
   const value = s.textOnly ? 0.99 : clampOpacity(s.opacity)
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (win) win.setOpacity(value)
-  }
+  getWindow('web')?.setOpacity(value)
 }
 
 export function applyAlwaysOnTop(value: boolean): void {
-  for (const kind of VIEW_WINDOWS) {
-    const win = getWindow(kind)
-    if (!win) continue
-    if (value) assertAlwaysOnTop(win)
-    else win.setAlwaysOnTop(false)
+  const web = getWindow('web')
+  if (web) {
+    if (value) assertAlwaysOnTop(web)
+    else web.setAlwaysOnTop(false)
   }
-  // 设置窗口的置顶只是「显示时压过网页窗口」的临时状态，跟随总开关一起还原
-  const setting = getWindow('setting')
-  if (!setting) return
-  if (!value) {
-    setting.setAlwaysOnTop(false)
-  } else if (setting.isVisible() && setting.isFocused()) {
-    raiseSettingWindow(setting)
-  }
+  // 面板窗口的置顶只是「显示时压过网页窗口」的临时状态，跟随总开关一起还原
+  const panel = getWindow('account')
+  if (!value) panel?.setAlwaysOnTop(false)
+  else if (panel?.isVisible() && panel.isFocused()) raisePanelWindow(panel)
 }
 
 export function applyAutoLaunch(value: boolean): void {

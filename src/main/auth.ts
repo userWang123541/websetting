@@ -3,18 +3,16 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, subscribe } from './settings'
-import { closeRestrictedWindows, createWindow, getWindow, openPanel, setWindowGate } from './windows'
+import { closeRestrictedWindows, openPanel, setWindowGate } from './windows'
 import { AUTH_IPC } from '../shared/auth'
 import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 import { EMPTY_AUTH_STATE } from '../shared/auth'
-import type { AuthServerInfo } from '../shared/api'
 
 const STATE_FILE = (): string => path.join(process.env.APPDATA || '', 'webpage-setting-auth.json')
 
 let state: AuthState = { ...EMPTY_AUTH_STATE }
 let serverProcess: ChildProcess | null = null
 let serverStarting = false
-let serverStartAt = 0
 const stateListeners: Array<() => void> = []
 
 /** 窗口层门禁：未登录时网页/设置窗口一律替换为登录窗口。
@@ -69,18 +67,6 @@ export function getAuthState(): AuthState {
   return { ...state }
 }
 
-/**
- * 登录 / 注册成功后的落地动作：同一个面板窗口切到首页。
- * 首页里再由用户选择进入阅读窗口，不额外新建面板窗口。
- */
-export function enterWeb(): void {
-  if (!state.is_login) {
-    createWindow('account')
-    return
-  }
-  openPanel('/home')
-}
-
 function broadcastState(): void {
   // 退出登录 / 服务端判定 token 失效：立即销毁主界面窗口，改成只能看到登录页
   if (!state.is_login && process.env.WEBPAGE_SETTING_SELFTEST !== '1') closeRestrictedWindows()
@@ -90,21 +76,8 @@ function broadcastState(): void {
   for (const listener of stateListeners) listener()
 }
 
-export function serverStatus(): { running: boolean; url: string; port: number } {
-  const port = getSettings().authPort
-  return { running: !!serverProcess && !serverProcess.killed, url: `http://127.0.0.1:${port}`, port }
-}
-
 function serverScript(): string {
-  const candidates = [
-    path.join(appPath(), 'server', 'index.cjs'),
-    path.join(process.cwd(), 'server', 'index.cjs')
-  ]
-  return candidates.find((p) => fs.existsSync(p)) || candidates[0]
-}
-
-function appPath(): string {
-  return app.getAppPath()
+  return path.join(app.getAppPath(), 'server', 'index.cjs')
 }
 
 /** 启动本地用户服务。成功返回 true；重复调用会复用同一进程。 */
@@ -141,7 +114,6 @@ export async function startServer(): Promise<boolean> {
     console.error('[auth] 本地服务启动失败:', error)
     return false
   }
-  serverStartAt = Date.now()
   serverProcess = child
   child.stdout?.on('data', (chunk) => process.stdout.write(`[auth-server] ${chunk}`))
   child.stderr?.on('data', (chunk) => process.stderr.write(`[auth-server] ${chunk}`))
@@ -185,23 +157,18 @@ async function ping(port: number): Promise<boolean> {
   }
 }
 
-/** 渲染层允许调用的本地服务接口白名单（防止借 IPC 代理探测/调用任意本地端点） */
+/** 渲染层允许调用的本地服务接口白名单（防止借 IPC 代理探测/调用任意本地端点）。
+ *  只列客户端实际在用的路径；服务端其余接口（改密、兑换码、签到等）暂无界面入口。 */
 const ALLOWED_API_PATHS = new Set([
   '/api/user/code',
   '/api/user/register',
   '/api/user/login',
-  '/api/user/update',
   '/api/user/logout',
   '/api/user/check_token',
-  '/api/user/token',
   '/api/user/timer',
   '/api/user/pay',
   '/api/user/alipay',
-  '/api/user/pay/confirm',
-  '/api/user/pay/list',
-  '/api/user/dhm',
-  '/api/user/qd',
-  '/api/user/jf_list'
+  '/api/user/pay/confirm'
 ])
 
 export async function apiCall<T = unknown>(call: AuthApiCall): Promise<AuthResponse<T>> {
@@ -256,26 +223,8 @@ export async function initAuth(): Promise<void> {
 export function registerAuthIpc(): void {
   ipcMain.handle(AUTH_IPC.stateGet, () => getAuthState())
   ipcMain.handle(AUTH_IPC.api, (_event, call: AuthApiCall) => apiCall(call))
-  ipcMain.handle(AUTH_IPC.serverStatus, (): AuthServerInfo => ({
-    ...serverStatus(),
-    startedAt: serverStartAt
-  }))
-  ipcMain.handle(AUTH_IPC.serverControl, async (_event, action: 'start' | 'stop' | 'restart') => {
-    if (action === 'start') return startServer()
-    if (action === 'stop') {
-      stopServer()
-      return true
-    }
-    stopServer()
-    return startServer()
-  })
-  ipcMain.handle(AUTH_IPC.openWeb, () => {
-    if (!state.is_login) {
-      createWindow('account')
-      return
-    }
-    enterWeb()
-  })
+  // 登录/注册成功后：同一个面板窗口切到首页，由用户决定是否进入阅读窗口
+  ipcMain.handle(AUTH_IPC.openWeb, () => openPanel('/home'))
   ipcMain.handle(AUTH_IPC.logout, async () => {
     if (state.token) {
       try {

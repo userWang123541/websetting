@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { flash, settings, status, updateSettings } from '../store'
-import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
-import type { AppSettings } from '../shared'
+import { closeWindow, hideWindow } from '../windowControl'
+import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../../../shared'
+import type { AppSettings } from '../../../shared'
+import appIcon from '../assets/qingyue-icon.png'
 
 function set(key: keyof AppSettings, value: unknown): void {
   const patch: Partial<AppSettings> = {}
@@ -108,13 +110,6 @@ function reset(): void {
   flash('已恢复默认设置')
 }
 
-function hide(): void {
-  void window.api.windowControl('hide')
-}
-
-function close(): void {
-  void window.api.windowControl('close')
-}
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown, true)
@@ -137,9 +132,6 @@ onUnmounted(() => {
       <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /></symbol>
       <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 5.8a8 8 0 1 0 11.4 0" /></symbol>
-      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1" /></symbol>
-      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></symbol>
-      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" /><path d="M11 12l8-8M17 6l2 2" /></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 13.5h.01M16.5 13.5h.01M9 13.5h6" /></symbol>
       <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 4v7M5 15v5M12 4v3M12 11v9M19 4v11M19 19v1" /><circle cx="5" cy="13" r="2" /><circle cx="12" cy="9" r="2" /><circle cx="19" cy="17" r="2" /></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
@@ -157,10 +149,11 @@ onUnmounted(() => {
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back" /></svg>
       </button>
+      <img v-else class="head-app-icon" :src="appIcon" alt="" aria-hidden="true" />
       <span class="head-label">{{ active ? activeTitle : '设置' }}</span>
       <span class="head-spacer" />
-      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hide">−</button>
-      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="close">×</button>
+      <button class="icon-btn no-drag" type="button" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow">−</button>
+      <button class="icon-btn close no-drag" type="button" title="退出系统" aria-label="退出系统" @click="closeWindow">×</button>
     </header>
 
     <main class="content settings-content">
@@ -303,18 +296,6 @@ onUnmounted(() => {
                 <div class="set-desc">点别的程序时隐藏阅读窗口，软件窗口不受影响</div>
               </div>
               <button class="switch" :class="{ on: settings.hideOnBlur }" role="switch" :aria-checked="settings.hideOnBlur" type="button" @click="toggle('hideOnBlur')" />
-            </div>
-            <div class="set-row">
-              <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window" /></svg></span>
-              <div class="set-copy">
-                <div class="set-title">点击 × 时</div>
-                <div class="set-desc">可随时改回每次询问</div>
-              </div>
-              <div class="seg" aria-label="关闭窗口时的动作">
-                <button :class="{ on: settings.closeAction === 'ask' }" type="button" @click="set('closeAction', 'ask')">询问</button>
-                <button :class="{ on: settings.closeAction === 'quit' }" type="button" @click="set('closeAction', 'quit')">退出</button>
-                <button :class="{ on: settings.closeAction === 'tray' }" type="button" @click="set('closeAction', 'tray')">托盘</button>
-              </div>
             </div>
           </div>
         </section>

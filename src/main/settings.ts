@@ -20,11 +20,6 @@ function filePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
 }
 
-/** 改名前的旧数据目录（websetting），仅用于一次性迁移配置。 */
-function legacyFilePath(): string {
-  return path.join(path.dirname(app.getPath('userData')), 'websetting', 'settings.json')
-}
-
 /** 只保留当前版本认识的字段，顺带把旧配置迁移过来。 */
 function sanitize(raw: unknown): AppSettings {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -37,11 +32,11 @@ function sanitize(raw: unknown): AppSettings {
     if (key in source && source[key] !== undefined) target[key] = source[key]
   }
 
-  // 旧版有独立的网页透明度，裁剪后统一为 opacity，优先保留用户最后调过的值
-  if (typeof source.webOpacity === 'number' && Number.isFinite(source.webOpacity)) {
-    next.opacity = Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, source.webOpacity))
-  }
   if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
+  // 早期版本有独立的 setting 窗口和手动行高字段，配置里残留的键直接丢弃
+  for (const key of Object.keys(next.bounds)) {
+    if (key !== 'web' && key !== 'account') Reflect.deleteProperty(next.bounds, key)
+  }
   if (next.bounds.web && typeof next.bounds.web === 'object') {
     Reflect.deleteProperty(next.bounds.web, 'oneLineHeightManual')
   }
@@ -50,9 +45,6 @@ function sanitize(raw: unknown): AppSettings {
   }
   if (next.userAgent !== 'desktop' && next.userAgent !== 'mobile') {
     next.userAgent = DEFAULT_SETTINGS.userAgent
-  }
-  if (next.closeAction !== 'ask' && next.closeAction !== 'quit' && next.closeAction !== 'tray') {
-    next.closeAction = DEFAULT_SETTINGS.closeAction
   }
   for (const key of [
     'autoLaunch',
@@ -87,22 +79,7 @@ function sanitize(raw: unknown): AppSettings {
     DEFAULT_SETTINGS.textOnlyOpacity
   )
   next.authPort = num(next.authPort, 1024, 65535, DEFAULT_SETTINGS.authPort)
-  // 一次性升级：工具条默认常驻 → 启动即收起；老板键 Alt+/；回到窗口键 Alt+.
-  // Shift+方向键在 Windows 的 RegisterHotKey 下注册成功却不触发，故改用普通按键组合
   const version = Number(source.settingsVersion ?? 0)
-  if (version < 9) {
-    next.bossKey = DEFAULT_SETTINGS.bossKey
-    next.focusKey = DEFAULT_SETTINGS.focusKey
-  }
-  // 一次性升级：内置组合键开关移除，改为五个可录入的全局快捷键；
-  // 之前关闭了内置组合键的用户迁移后置空，保持原有行为
-  if (version < 11) {
-    const disabled = source.builtinComboKeys === false
-    next.settingKey = disabled ? '' : DEFAULT_SETTINGS.settingKey
-    next.toolbarKey = disabled ? '' : DEFAULT_SETTINGS.toolbarKey
-  }
-  // 点击窗口外自动隐藏：老配置没有该字段时沿用默认值
-  if (typeof source.hideOnBlur !== 'boolean') next.hideOnBlur = true
   // v15：lineSnap 语义从「文字贴顶吸附」升级为「一行模式」总开关（压窗口+吸附一体）。
   // 旧配置里它是默认开启的贴顶吸附，直接沿会让老用户一启动就变成一行窗口，
   // 因此一次性重置为关闭，之后由用户自行开启。
@@ -118,17 +95,19 @@ function load(): AppSettings {
   } catch {
     /* 首次运行没有配置文件 */
   }
-  // 软件改名后 userData 目录从 websetting 变为 webpage-setting：
-  // 新目录还没有配置时，尝试把旧目录的 settings.json 迁移过来，避免用户设置丢失。
+  // 更名后读取最近一版的配置目录，再回退到更早的目录，保留用户设置。
   if (raw === null) {
-    try {
-      const legacy = legacyFilePath()
-      if (fs.existsSync(legacy)) {
-        raw = JSON.parse(fs.readFileSync(legacy, 'utf8'))
-        console.log('[webpage-setting] 已从旧目录迁移配置:', legacy)
+    for (const name of ['webpage-setting', 'websetting']) {
+      const legacy = path.join(path.dirname(app.getPath('userData')), name, 'settings.json')
+      try {
+        if (fs.existsSync(legacy)) {
+          raw = JSON.parse(fs.readFileSync(legacy, 'utf8'))
+          console.log('[轻阅] 已从旧目录迁移配置:', legacy)
+          break
+        }
+      } catch (error) {
+        console.error('[轻阅] 旧配置迁移失败:', error)
       }
-    } catch (error) {
-      console.error('[webpage-setting] 旧配置迁移失败:', error)
     }
   }
   const merged = sanitize(raw)

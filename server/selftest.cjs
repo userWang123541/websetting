@@ -1,5 +1,5 @@
 'use strict'
-/** 端到端自测：注册(1天体验) -> 登录 -> 校验 -> 订单 -> 支付 -> 会员延长 -> 到期结算 */
+/** 端到端自测：注册(三天体验) -> 登录 -> 校验 -> 订单 -> 支付 -> 会员延长 -> 到期结算 */
 const { spawn } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -66,10 +66,10 @@ async function main() {
   const code = r.data.dev_code
 
   r = await api('/api/user/register', 'POST', { account, passwd, phone, code })
-  assert(r.code === 0 && r.data.is_vip === '1', '注册即送 1 天会员', JSON.stringify(r.data))
+  assert(r.code === 0 && r.data.is_vip === '1', '注册即送三天会员', JSON.stringify(r.data))
   const token = r.data.token
   const trialEnd = r.data.vip_end_time
-  assert(Math.abs(trialEnd - Date.now() - 86400000) < 5000, '体验到期时间 = 注册时间 + 24h')
+  assert(Math.abs(trialEnd - Date.now() - 3 * 86400000) < 5000, '体验到期时间 = 注册时间 + 72h')
 
   r = await api('/api/user/check_token', 'GET', {}, token)
   assert(r.code === 0 && r.data.is_vip === '1', 'check_token 返回会员态')

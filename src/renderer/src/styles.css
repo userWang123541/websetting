@@ -227,6 +227,14 @@ select:focus-visible,
   color: var(--ink);
 }
 
+.head-app-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
 .head-spacer {
   flex: 1;
 }
@@ -748,6 +756,35 @@ input[type="color"] {
   scrollbar-width: none;
 }
 
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 0 0 auto;
+}
+
+.login-brand-icon {
+  width: 54px;
+  height: 54px;
+  flex: 0 0 54px;
+  object-fit: contain;
+}
+
+.login-brand-copy h1 {
+  margin: 0 0 4px;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.login-brand-copy p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .mode-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -914,56 +951,6 @@ input[type="color"] {
   border-radius: 12px;
   font-size: 14px;
   letter-spacing: 0.04em;
-}
-
-.login-foot {
-  margin-top: auto;
-  padding-top: 24px;
-  text-align: center;
-}
-
-.login-hint {
-  margin-top: 11px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  line-height: 1.6;
-}
-
-.server-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  margin-top: 16px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-}
-
-.server-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--moss);
-}
-
-.server-dot.off {
-  background: var(--danger);
-}
-
-.server-toggle {
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--accent-deep);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.2s var(--ease);
-}
-
-.server-toggle:hover {
-  background: var(--accent-soft);
 }
 
 .me-card {
@@ -1341,6 +1328,20 @@ input[type="color"] {
   flex-direction: column;
 }
 
+/* 网页可见区。单行专注下高度锁定为一个行距，网页本身仍是 320px 高（测量需要
+   多行），多出来的部分被裁掉；窗口其余区域显示 .win 的背景。 */
+.webview-clip {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.webview-clip.is-one-line {
+  flex: 0 0 auto;
+}
+
 .reading-webview {
   flex: 1;
   width: 100%;
@@ -1384,6 +1385,11 @@ input[type="color"] {
   gap: 5px;
   margin-right: 8px;
   white-space: nowrap;
+}
+
+.chrome-opacity input[type="range"] {
+  width: 78px;
+  flex: 0 0 78px;
 }
 
 .chrome-control .switch {
@@ -2567,7 +2573,7 @@ input[type="color"] {
   color: var(--ink-3);
 }
 .rd-slider input[type="range"] {
-  flex: 1;
+  flex: 0 1 180px;
   min-width: 0;
 }
 .rd-slider-val {

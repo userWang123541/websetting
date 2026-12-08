@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 
-const remember = ref(false)
 const busy = ref(false)
 
-async function choose(choice: 'cancel' | 'quit' | 'tray'): Promise<void> {
+async function choose(choice: 'cancel' | 'quit'): Promise<void> {
   if (busy.value) return
   busy.value = true
   try {
-    await window.api.quitChoice(choice, remember.value)
+    await window.api.quitChoice(choice)
   } finally {
     busy.value = false
   }
@@ -24,13 +23,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <section class="quit-dialog" role="dialog" aria-modal="true" aria-labelledby="quit-title">
-    <h1 id="quit-title">关闭网页设置窗口？</h1>
-    <p>最小化到托盘后，应用仍在后台运行；退出应用会关闭所有窗口并停止本地服务。</p>
-    <label class="remember"><input v-model="remember" type="checkbox" />不再询问</label>
+    <h1 id="quit-title">退出轻阅？</h1>
+    <p>退出后将关闭所有窗口并停止本地服务。</p>
     <div class="actions">
       <button type="button" class="cancel" :disabled="busy" @click="choose('cancel')">取消</button>
-      <button type="button" class="quit" :disabled="busy" @click="choose('quit')">退出应用</button>
-      <button type="button" class="tray" :disabled="busy" @click="choose('tray')">最小化到托盘</button>
+      <button type="button" class="quit" :disabled="busy" @click="choose('quit')">退出</button>
     </div>
   </section>
 </template>
@@ -61,22 +58,6 @@ p {
   font-size: 14px;
   line-height: 23px;
 }
-.remember {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 17px;
-  color: #666;
-  font-size: 14px;
-  cursor: pointer;
-}
-.remember input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: #242424;
-  cursor: pointer;
-}
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -94,5 +75,4 @@ p {
 .actions button:disabled { opacity: .55; cursor: default; }
 .cancel { background: #f1f1f1; color: #242424; }
 .quit { background: #fff0f0; color: #ed5353; }
-.tray { background: #242424; color: #fff; }
 </style>

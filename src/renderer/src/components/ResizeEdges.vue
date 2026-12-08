@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 /**
  * 自定义边缘缩放热区。
@@ -13,6 +13,8 @@ import { ref } from 'vue'
 type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 const EDGES: Edge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+const props = defineProps<{ horizontalOnly?: boolean }>()
+const activeEdges = computed(() => props.horizontalOnly ? ['e', 'w'] as Edge[] : EDGES)
 
 const dragging = ref<Edge | null>(null)
 let lastX = 0
@@ -57,10 +59,10 @@ function onUp(event: PointerEvent): void {
 
 <template>
   <div
-    v-for="edge in EDGES"
+    v-for="edge in activeEdges"
     :key="edge"
     class="rz"
-    :class="`rz-${edge}`"
+    :class="[`rz-${edge}`, { 'rz-horizontal': horizontalOnly }]"
     @pointerdown="onDown($event, edge)"
     @pointermove="onMove"
     @pointerup="onUp"
@@ -104,6 +106,10 @@ function onUp(event: PointerEvent): void {
   bottom: 8px;
   width: 6px;
   cursor: ew-resize;
+}
+.rz-horizontal {
+  top: 0;
+  bottom: 0;
 }
 .rz-ne {
   top: 0;

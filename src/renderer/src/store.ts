@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
-import { DEFAULT_SETTINGS } from './shared'
-import type { AppSettings } from './shared'
+import { DEFAULT_SETTINGS } from '../../shared'
+import type { AppSettings } from '../../shared'
 
 export const settings = reactive<AppSettings>({
   ...DEFAULT_SETTINGS,

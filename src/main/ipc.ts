@@ -1,13 +1,12 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { getSettings, setSettings } from './settings'
 import { logTrace } from './mousehook'
-import { clampOpacity, getWindow, applyOneLineHeight, hideAll, openPanel, openWindow, requestAppQuit, resolveAppQuit } from './windows'
+import { getWindow, getOneLineHeight, applyOneLineHeight, hideAll, openPanel, openWindow, requestAppQuit, resolveAppQuit } from './windows'
 import { IPC } from '../shared'
-import type { AppSettings, PanelPath, WindowKind } from '../shared'
+import type { AppSettings, WindowKind } from '../shared'
 import { wereadLoggedIn, wereadLogout } from './weread'
 
-const WINDOW_KINDS = new Set<string>(['setting', 'account', 'web'])
-const PANEL_PATHS = new Set<string>(['/home', '/setting', '/account'])
+const WINDOW_KINDS = new Set<string>(['account', 'web'])
 
 /** fetchTitle 只抓取公网站点：拒绝本机/环回/内网/链路本地等地址（SSRF 防护）。 */
 function isBlockedHost(rawHost: string): boolean {
@@ -45,49 +44,23 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.windowOpen, (_event, kind: unknown) => {
     if (typeof kind !== 'string' || !WINDOW_KINDS.has(kind)) return
     const target = kind as WindowKind
-    // 首页/设置/我的都塞进同一个面板窗口；只有阅读窗口是独立的
-    if (target === 'setting') return openPanel('/setting')
+    // 首页/设置/我的都在同一个面板窗口里；只有阅读窗口是独立的
     if (target === 'account') return openPanel('/account')
-    if (target === 'web') {
-      const panel = getWindow('account')
-      if (panel && panel.isVisible()) panel.hide()
-    }
+    const panel = getWindow('account')
+    if (panel && panel.isVisible()) panel.hide()
     return openWindow(target)
   })
-  ipcMain.handle(IPC.panelNavigate, (_event, path: unknown) => {
-    if (typeof path !== 'string' || !PANEL_PATHS.has(path)) return
-    openPanel(path as PanelPath)
-  })
 
-  ipcMain.handle(IPC.setOpacity, (event, value: number) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (win && !win.isDestroyed()) {
-      // 去背景开启时窗口本身不压淡；透明度 1 会让透明窗口失效变黑，用 0.99
-      win.setOpacity(getSettings().textOnly ? 0.99 : clampOpacity(value))
-    }
-  })
   ipcMain.handle(IPC.windowControl, (event, action: 'hide' | 'close') => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return
     if (action === 'hide') hideAll()
     else if (action === 'close') void requestAppQuit(win)
   })
-  ipcMain.handle(IPC.quitChoice, (event, choice: 'cancel' | 'quit' | 'tray', remember: boolean) => {
-    if (choice !== 'cancel' && choice !== 'quit' && choice !== 'tray') return
+  ipcMain.handle(IPC.quitChoice, (event, choice: 'cancel' | 'quit') => {
+    if (choice !== 'cancel' && choice !== 'quit') return
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win) resolveAppQuit(win, choice, remember === true)
-  })
-  ipcMain.handle(IPC.windowResize, (event, width: number, height: number, target?: 'web' | 'panel') => {
-    // target=panel：调整当前设置页所在的面板窗口（软件窗口尺寸）；
-    // 默认 web：调整阅读窗口（网页窗口尺寸）
-    const win = target === 'panel' ? BrowserWindow.fromWebContents(event.sender) : getWindow('web')
-    if (!win || win.isDestroyed()) return
-    if (win === getWindow('web') && getSettings().lineSnap) return
-    const w = Number.isFinite(width) ? Math.round(width) : 0
-    const h = Number.isFinite(height) ? Math.round(height) : 0
-    if (w < 1 || h < 1) return
-    const bounds = win.getBounds()
-    win.setBounds({ ...bounds, width: w, height: h })
+    if (win) resolveAppQuit(win, choice)
   })
   // 自定义边缘缩放：透明窗口在 Windows 上被剥离 WS_THICKFRAME，系统边缘拖拽
   // 缩放不可用，改由渲染层边缘热区每次传增量，主进程基于当前 bounds 应用。
@@ -95,20 +68,23 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.windowResizeBy, (event, edge: string, dx: number, dy: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return null
-    if (win === getWindow('web') && getSettings().lineSnap) return win.getBounds().height
+    // 单行专注：只允许改宽度，高度锁定为一行（渲染层在单行模式下也只渲染左右热区）
+    const horizontalOnly = win === getWindow('web') && getSettings().lineSnap
+    if (horizontalOnly && edge !== 'e' && edge !== 'w') return win.getBounds().height
     const safe = (value: number): number => (Number.isFinite(value) ? Math.round(value) : 0)
     const sx = safe(dx)
-    const sy = safe(dy)
+    const sy = horizontalOnly ? 0 : safe(dy)
     const b = win.getBounds()
     const width = b.width + (edge.includes('e') ? sx : edge.includes('w') ? -sx : 0)
-    const height = b.height + (edge.includes('s') ? sy : edge.includes('n') ? -sy : 0)
+    const height = horizontalOnly
+      ? getOneLineHeight() ?? b.height
+      : b.height + (edge.includes('s') ? sy : edge.includes('n') ? -sy : 0)
     if (width < 1 || height < 1) return null
     const x = edge.includes('w') ? b.x + sx : b.x
     const y = edge.includes('n') ? b.y + sy : b.y
     win.setBounds({ x, y, width, height })
-    // 返回实际高度：混合 DPI 双屏下 Windows 可能钳制 setBounds（实测副屏
-    // 100% 时窗口被钉在 71px），渲染层据此判断"调不动"并改用滚动对齐，
-    // 否则会一直以为调成功、反复凑整行，底部永远露半行。
+    // 返回系统实际给的高度：透明无边框窗口有最小高度（实测 38 DIP），
+    // 目标比它小时会被抬高，调用方需要拿实际值做后续判断。
     return win.getBounds().height
   })
   // 增量移动：每次基于当前 bounds 偏移，无需维护拖动状态或定时器

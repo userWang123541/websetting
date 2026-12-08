@@ -1,7 +1,8 @@
 {
-  "name": "webpage-setting",
+  "name": "qingyue",
+  "productName": "轻阅",
   "version": "1.0.0",
-  "description": "网页设置 · 轻量桌面工具",
+  "description": "轻阅 · 轻量网页阅读工具",
   "main": "./out/main/index.js",
   "license": "MIT",
   "private": true,
