@@ -273,12 +273,12 @@ onUnmounted(() => {
             <div class="set-row stack">
               <span class="set-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window" /></svg></span>
               <div class="set-copy">
-                <div class="set-title">窗口透明度</div>
-                <div class="set-desc">整个网页一起变淡</div>
+                <div class="set-title">阅读透明度</div>
+                <div class="set-desc">网页内容变淡，操作按钮保持清晰</div>
               </div>
               <span class="set-value">{{ Math.round(settings.opacity * 100) }}%</span>
               <div class="range-row">
-                <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" aria-label="窗口透明度" @input="onNum('opacity', $event, OPACITY_MIN, OPACITY_MAX)" />
+                <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" aria-label="阅读透明度" @input="onNum('opacity', $event, OPACITY_MIN, OPACITY_MAX)" />
               </div>
             </div>
             <div class="set-row">

@@ -241,12 +241,9 @@ const TEXT_ONLY_CANVAS_SCRIPT = `
     var bg = detectBg(d);
     var darkBg = bg < 128;
     var tr = p.colorRgb[0], tg = p.colorRgb[1], tb = p.colorRgb[2], ta = p.opacity*255;
-    // 抗锯齿灰阶还原：分母取「背景到极端墨色」的动态范围，而不是旧的硬编码 90。
-    // 旧值 90 太小——浅背景(约 240)下，笔画从纯墨(diff≈190)到抗锯齿边缘(diff≈90~150)
-    // 的整段中间调全被钳成 f=1，把本该半透明的笔画边缘涂成实心色，字就变粗发糊。
-    // 改成按背景亮度自适应后，边缘按原灰阶线性映射回 alpha，笔画恢复原本细度；
-    // 留 15% 余量给满墨，避免正文字色整体变淡。
-    var range = (darkBg ? 255 - bg : bg) * 0.85;
+    // 按背景到最亮/最暗墨色的完整动态范围还原覆盖率；缩小分母会把抗锯齿边缘
+    // 提前推成实心像素，使透明背景上的画布文字看起来变粗。
+    var range = darkBg ? 255 - bg : bg;
     if (range < 40) range = 40;
     var textCount = 0, total = d.length / 4;
     for (var i = 0; i < d.length; i += 4) {
@@ -472,7 +469,7 @@ function clearHandleHideTimer(): void {
   }
 }
 
-/** 收起状态下延迟隐藏展开箭头（默认 1 秒）。 */
+/** 收起状态下延迟隐藏悬浮按钮（默认 1 秒）。 */
 function scheduleHandleHide(delay = 1000): void {
   clearHandleHideTimer()
   handleHideTimer = window.setTimeout(() => {
@@ -481,13 +478,13 @@ function scheduleHandleHide(delay = 1000): void {
   }, delay)
 }
 
-/** 收起工具条时先让箭头露出 1 秒，到点自动淡出。 */
+/** 收起工具条时先让悬浮按钮露出 1 秒，到点自动淡出。 */
 function beginCollapsedHandle(): void {
   handleRevealed.value = true
   scheduleHandleHide()
 }
 
-/** 鼠标进入窗口或移到箭头上：重新显示并重新开始 1 秒倒计时。 */
+/** 鼠标进入窗口或移到悬浮按钮上：重新显示并重新开始 1 秒倒计时。 */
 function revealHandle(): void {
   if (toolbarVisible.value) return
   handleRevealed.value = true
@@ -502,11 +499,13 @@ function onHandlePointerLeave(): void {
   scheduleHandleHide()
 }
 
-/** 纯点击切换，不依赖鼠标悬停。单行专注下窗口只有一行高，工具条没有展开的空间。 */
+/** 单行专注展开工具条时给窗口增加标题栏高度，收起后恢复实测行高。 */
 function setToolbarVisible(visible: boolean): void {
-  if (settings.lineSnap) visible = false
   if (toolbarVisible.value === visible) return
   toolbarVisible.value = visible
+  if (settings.lineSnap && oneLineHeightDip > 0) {
+    void window.api.oneLineFit(oneLineHeightDip, visible ? 34 : 0)
+  }
   if (visible) clearHandleHideTimer()
   else beginCollapsedHandle()
   // 工具条展开/收起会改变网页可视高度，停稳后重新按行边界凑整行
@@ -518,6 +517,7 @@ function toggleToolbar(): void {
 }
 
 watch(autoHide, (value) => {
+  if (settings.lineSnap) return
   setToolbarVisible(!value)
   if (value) beginCollapsedHandle()
   else clearHandleHideTimer()
@@ -1013,13 +1013,7 @@ async function measureLine(
   }
 }
 
-/**
- * 单行专注下网页的可见高度（CSS px）。窗口本身受系统最小高度限制（透明无边框窗口
- * 实测压不到 38 DIP 以下），所以窗口高度 != 可见高度：网页按完整一行测量，
- * 可见区由 .webview-clip 裁到这个高度，下一行永远露不出来。
- * 0 = 还没量到，此时不裁剪。
- */
-const oneLineCssHeight = ref(0)
+let oneLineHeightDip = 0
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1039,12 +1033,12 @@ async function fitOneLineWindow(): Promise<void> {
     // 行距比字形高度还小时（负行距排版）至少露出完整字形。
     const ink = info?.found ? info.lineHeight : pixels?.lineHeight || 0
     const cssHeight = Math.max(pitch, Number.isFinite(ink) ? ink : 0)
-    oneLineCssHeight.value = cssHeight
     const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
+    oneLineHeightDip = height
     window.api.debugLog(
       `[one-line] pitch=${pitch.toFixed(1)}css ink=${ink.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
     )
-    await window.api.oneLineFit(height)
+    await window.api.oneLineFit(height, toolbarVisible.value ? 34 : 0)
   } catch {
     /* 页面尚未就绪时忽略，dom-ready 会重试 */
   }
@@ -1603,6 +1597,14 @@ function onCommand(command: WindowCommand): void {
   } else if (command === 'one-line-off') {
     // 退出专注模式：恢复工具条
     setToolbarVisible(true)
+  } else if (command === 'refresh-line') {
+    if (settings.lineSnap) {
+      resetLineSnapState()
+      scheduleLineSnap(100)
+      window.setTimeout(() => void fitOneLineWindow(), 300)
+    }
+  } else if (command === 'refresh-weread-ui') {
+    syncWereadUi()
   }
 }
 
@@ -1738,6 +1740,7 @@ watch(
   () => settings.lineSnap,
   (enabled) => {
     if (enabled) {
+      setToolbarVisible(false)
       resetLineSnapState()
       startLineSnapPolling()
       scheduleLineSnap(100)
@@ -1792,7 +1795,7 @@ onMounted(() => {
     void startAutoScroll()
   }
   onResize()
-  if (autoHide.value) {
+  if (autoHide.value || settings.lineSnap) {
     toolbarVisible.value = false
     beginCollapsedHandle()
   }
@@ -1814,16 +1817,13 @@ onUnmounted(() => {
 <template>
   <div
     class="win"
-    :style="{
-      background: settings.textOnly ? 'transparent' : settings.lineSnap ? 'var(--white)' : 'var(--paper)'
-    }"
+    style="background: transparent"
     @mouseenter="revealHandle"
     @mousemove="revealHandle"
     @mouseleave="onWindowMouseLeave"
   >
-    <!-- 收起状态：顶部透明拖动带负责移动窗口。箭头只负责点击展开（按住拖动也可移动）。
-         单行专注不渲染箭头：它贴着左边缘，会盖住左侧缩放热区，拖左边缘就变成拖动整个窗口。 -->
-    <div v-if="!toolbarVisible && !settings.lineSnap" class="drag-strip">
+    <!-- 单行模式将移动把手放在下拉按钮旁，避免拖动热区覆盖正文。 -->
+    <div v-if="!toolbarVisible" class="drag-strip" :class="{ 'is-one-line': settings.lineSnap }">
       <button
         class="toolbar-handle no-drag is-hidden"
         :class="{ 'is-faded': !handleRevealed }"
@@ -1840,6 +1840,22 @@ onUnmounted(() => {
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
+      <div
+        v-if="settings.lineSnap"
+        class="window-move-grip is-hidden"
+        :class="{ 'is-faded': !handleRevealed }"
+        title="按住拖动窗口"
+        @pointerenter="revealHandle"
+        @pointerleave="onHandlePointerLeave"
+        @pointerdown="onHandlePointerDown"
+        @pointermove="onHandlePointerMove"
+        @pointerup="onHandlePointerUp"
+        @pointercancel="onHandlePointerCancel"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 8h12M6 12h12M6 16h12" />
+        </svg>
+      </div>
     </div>
 
     <!-- 工具条占据自身空间，网页在下方完整显示（对齐参考实现的 bounds 让位思路） -->
@@ -1856,8 +1872,8 @@ onUnmounted(() => {
           </template>
           <template #actions>
             <div class="chrome-control chrome-opacity">
-              <span>透明度</span>
-              <input type="range" min="0.2" max="1" step="0.01" :value="settings.opacity" aria-label="窗口透明度" @input="updateSettings({ opacity: Number(($event.target as HTMLInputElement).value) })" />
+              <span>阅读透明度</span>
+              <input type="range" min="0.2" max="1" step="0.01" :value="settings.opacity" aria-label="阅读透明度" @input="updateSettings({ opacity: Number(($event.target as HTMLInputElement).value) })" />
             </div>
             <div class="chrome-control">
               <span>去背景</span>
@@ -1877,30 +1893,24 @@ onUnmounted(() => {
     </Transition>
 
     <div class="win-body">
-      <!-- 单行专注：窗口压不到一行高（系统最小高度）时，由这里把网页可见区裁成一行。 -->
-      <div
-        class="webview-clip"
-        :class="{ 'is-one-line': settings.lineSnap && oneLineCssHeight > 0 }"
-        :style="settings.lineSnap && oneLineCssHeight > 0 ? { height: `${oneLineCssHeight}px` } : undefined"
-      >
-        <webview
-          ref="webview"
-          class="reading-webview"
-          :src="initialSrc"
-          :useragent="userAgent"
-          allowpopups
-          :style="{
-            background: settings.textOnly ? 'transparent' : 'var(--white)',
-            minHeight: settings.lineSnap ? '320px' : '0'
-          }"
-          @dom-ready="onDomReady"
-          @did-navigate="onNavigated"
-          @did-navigate-in-page="onNavigated"
-          @did-fail-load="onLoadFail"
-          @did-start-loading="onStartLoading"
-          @did-stop-loading="onStopLoading"
-        />
-      </div>
+      <webview
+        ref="webview"
+        class="reading-webview"
+        :src="initialSrc"
+        :useragent="userAgent"
+        allowpopups
+        :style="{
+          background: settings.textOnly ? 'transparent' : 'var(--white)',
+          opacity: settings.textOnly ? 1 : settings.opacity,
+          minHeight: settings.lineSnap ? '320px' : '0'
+        }"
+        @dom-ready="onDomReady"
+        @did-navigate="onNavigated"
+        @did-navigate-in-page="onNavigated"
+        @did-fail-load="onLoadFail"
+        @did-start-loading="onStartLoading"
+        @did-stop-loading="onStopLoading"
+      />
       <div v-if="loading" class="loading-pill">加载中…</div>
       <div v-if="loadError" class="error-banner no-drag">
         <span class="error-copy">页面加载失败：{{ loadError }}</span>

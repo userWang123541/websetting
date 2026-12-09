@@ -1,4 +1,4 @@
-import type { AppSettings, PanelPath, WereadState, WindowCommand, WindowKind } from './index'
+import type { AppSettings, PanelPath, WereadReadingPreferences, WereadState, WindowCommand, WindowKind } from './index'
 import type { AuthApiCall, AuthResponse, AuthState } from './auth'
 
 export interface WebpageSettingApi {
@@ -17,8 +17,8 @@ export interface WebpageSettingApi {
    *  返回调整后的实际窗口高度（DIP）；null 表示窗口已关闭或尺寸非法。 */
   resizeWindowBy(edge: string, dx: number, dy: number): Promise<number | null>
   moveWindowBy(dx: number, dy: number): Promise<void>
-  /** 一行模式：渲染层测出的一行文字高度（DIP）回报主进程，由主进程压缩阅读窗口。 */
-  oneLineFit(height: number): Promise<void>
+  /** 一行模式：正文行高与可选的工具条高度（DIP）回报主进程。 */
+  oneLineFit(height: number, toolbarHeight?: number): Promise<void>
   /** 把一行诊断信息写进 trace.log（整行显示调试用）。 */
   debugLog(message: string): void
   /** 抓取网页标题（跟随重定向，失败时返回空串），用于"我的站点"自动搜索站点名。 */
@@ -28,6 +28,8 @@ export interface WebpageSettingApi {
   wereadGetState(): Promise<WereadState>
   onWereadState(cb: (state: WereadState) => void): () => void
   wereadLogout(): Promise<void>
+  wereadReadingGet(): Promise<WereadReadingPreferences>
+  wereadReadingSet(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<WereadReadingPreferences>
 
   // 账号 / 会员 / 支付
   authGetState(): Promise<AuthState>

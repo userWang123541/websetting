@@ -4,7 +4,8 @@ import { logTrace } from './mousehook'
 import { getWindow, getOneLineHeight, applyOneLineHeight, hideAll, openPanel, openWindow, requestAppQuit, resolveAppQuit } from './windows'
 import { IPC } from '../shared'
 import type { AppSettings, WindowKind } from '../shared'
-import { wereadLoggedIn, wereadLogout } from './weread'
+import { wereadLoggedIn, wereadLogout, wereadReadingGet, wereadReadingSet } from './weread'
+import { sendCommand } from './windows'
 
 const WINDOW_KINDS = new Set<string>(['account', 'web'])
 
@@ -40,14 +41,19 @@ export function registerIpc(): void {
   // 微信读书登录态：读默认会话 Cookie；退出即清掉 weread 域全部 Cookie
   ipcMain.handle(IPC.wereadStateGet, async () => ({ loggedIn: await wereadLoggedIn() }))
   ipcMain.handle(IPC.wereadLogout, () => wereadLogout())
+  ipcMain.handle(IPC.wereadReadingGet, () => wereadReadingGet())
+  ipcMain.handle(IPC.wereadReadingSet, async (_event, change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }) => {
+    const result = await wereadReadingSet(change)
+    if ('fontSizeLevel' in change) sendCommand('refresh-line')
+    return result
+  })
 
   ipcMain.handle(IPC.windowOpen, (_event, kind: unknown) => {
     if (typeof kind !== 'string' || !WINDOW_KINDS.has(kind)) return
     const target = kind as WindowKind
     // 首页/设置/我的都在同一个面板窗口里；只有阅读窗口是独立的
     if (target === 'account') return openPanel('/account')
-    const panel = getWindow('account')
-    if (panel && panel.isVisible()) panel.hide()
+    // 阅读窗口与首页面板可以同时存在；显示阅读窗口不能顺手关闭首页。
     return openWindow(target)
   })
 
@@ -98,8 +104,8 @@ export function registerIpc(): void {
     win.setPosition(bounds.x + sx, bounds.y + sy)
   })
   // 一行模式：渲染层量出真实行距后回报，由主进程把阅读窗口压到一行高
-  ipcMain.handle(IPC.oneLineFit, (_event, height: number) => {
-    applyOneLineHeight(height)
+  ipcMain.handle(IPC.oneLineFit, (_event, height: number, toolbarHeight = 0) => {
+    applyOneLineHeight(height, toolbarHeight)
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log
   ipcMain.on(IPC.debugLog, (_event, message: unknown) => logTrace(String(message)))

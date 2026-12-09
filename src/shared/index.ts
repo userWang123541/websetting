@@ -9,6 +9,8 @@ export type WindowCommand =
   | 'focus-web'
   | 'one-line-on'
   | 'one-line-off'
+  | 'refresh-line'
+  | 'refresh-weread-ui'
 /** 首页/设置/我的共用的同一个面板窗口里的路由 */
 export type PanelPath = '/home' | '/setting' | '/account'
 
@@ -24,6 +26,14 @@ export interface WindowBounds {
 /** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
 export interface WereadState {
   loggedIn: boolean
+}
+
+export interface WereadReadingPreferences {
+  available: boolean
+  error?: string
+  theme: 'light' | 'dark' | null
+  fontSizeLevel: number | null
+  fontSizeLevelCount: number
 }
 
 export interface AppSettings {
@@ -49,7 +59,7 @@ export interface AppSettings {
   autoScroll: boolean
   /** 自动播放速度，单位：行/秒 */
   autoScrollSpeed: number
-  // 窗口（只有一个浏览窗口，透明度合并为单一值）
+  // 阅读内容透明度；窗口控件保持清晰
   opacity: number
   alwaysOnTop: boolean
   hideOnBlur: boolean
@@ -71,8 +81,7 @@ export function normalizeAccelerator(value: string): string {
 export const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
-/** 窗口透明度的合法范围：数据层 sanitize / clampOpacity 与两处 UI 滑块共用，
- *  避免各自硬编码 0.15 / 0.2 导致口径不一致。 */
+/** 阅读内容透明度的合法范围，由设置层和设置页滑块共用。 */
 export const OPACITY_MIN = 0.2
 export const OPACITY_MAX = 1
 
@@ -120,6 +129,8 @@ export const IPC = {
   wereadStateGet: 'webpage-setting:weread-state-get',
   wereadState: 'webpage-setting:weread-state',
   wereadLogout: 'webpage-setting:weread-logout',
+  wereadReadingGet: 'webpage-setting:weread-reading-get',
+  wereadReadingSet: 'webpage-setting:weread-reading-set',
   ...AUTH_IPC
 } as const
 

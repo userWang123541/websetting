@@ -33,7 +33,7 @@ export function startSelftest(): void {
     setTimeout(async () => {
       setSettings({ opacity: 0.4 })
       const win = getWindow('web')
-      console.log('[selftest] 轻阅窗口透明度:', win ? win.getOpacity().toFixed(2) : 'n/a')
+      console.log('[selftest] 阅读透明度/窗口透明度:', getSettings().opacity.toFixed(2), win ? win.getOpacity().toFixed(2) : 'n/a')
       const boss = getSettings().bossKey
       console.log(
         '[selftest] 老板键:',

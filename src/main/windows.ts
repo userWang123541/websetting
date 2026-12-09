@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { getSettings, setSettings, subscribe } from './settings'
 import { logTrace } from './mousehook'
-import { IPC, DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
+import { IPC, DEFAULT_SETTINGS } from '../shared'
 import type { AppSettings, PanelPath, WindowBounds, WindowCommand, WindowKind } from '../shared'
 
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
@@ -33,6 +33,7 @@ let oneLinePrevHeight: number | null = null
 let oneLineActive = false
 /** 当前专注模式高度：显示/唤醒窗口时要还原，不能被旧 bounds 覆盖。 */
 let oneLineTargetHeight: number | null = null
+let oneLineToolbarHeight = 0
 /** 最近一次 setBounds 后系统实际给的高度：透明无边框窗口有最小高度（实测 38 DIP），
  *  目标高度比它小时会被系统抬高，之后所有「保持高度」的比较都以实际值为准。 */
 let oneLineAppliedHeight: number | null = null
@@ -41,7 +42,7 @@ let oneLineApplying = false
 
 /** 单行专注下阅读窗口应保持的高度（DIP）；非单行模式返回 null。 */
 export function getOneLineHeight(): number | null {
-  return oneLineActive ? oneLineAppliedHeight ?? oneLineTargetHeight : null
+  return oneLineActive ? oneLineAppliedHeight ?? (oneLineTargetHeight === null ? null : oneLineTargetHeight + oneLineToolbarHeight) : null
 }
 
 /**
@@ -170,12 +171,6 @@ function onWebBlur(win: BrowserWindow): void {
   const panel = getWindow('account')
   if (panel?.isVisible() && panel.isAlwaysOnTop()) return
   assertAlwaysOnTop(win)
-}
-
-export function clampOpacity(value: number): number {
-  // 非有限值直接回退默认透明度：win.setOpacity(NaN) 会抛异常
-  if (!Number.isFinite(value)) return DEFAULT_SETTINGS.opacity
-  return Math.min(OPACITY_MAX, Math.max(OPACITY_MIN, value))
 }
 
 export function setQuitting(value: boolean): void {
@@ -469,7 +464,7 @@ function scheduleSaveBounds(kind: WindowKind, win: BrowserWindow): void {
   )
 }
 
-export function createWindow(kind: WindowKind): BrowserWindow {
+export function createWindow(kind: WindowKind, panelPath: PanelPath = '/account'): BrowserWindow {
   if (!canOpenWindow(kind)) return createWindow('account')
 
   const existing = getWindow(kind)
@@ -504,9 +499,8 @@ export function createWindow(kind: WindowKind): BrowserWindow {
     // 系统最小化动画会使透明窗口闪烁；标题栏的「－」直接隐藏到托盘。
     minimizable: false,
     alwaysOnTop: !isPanel && settings.alwaysOnTop,
-    // 去背景开启时窗口本身不压淡。注意透明窗口的透明度设成 1 会丢失
-    // 分层窗口属性导致透明失效整窗变黑，因此用 0.99 保持透明机制。
-    opacity: isPanel || settings.textOnly ? 0.99 : clampOpacity(settings.opacity),
+    // 透明窗口保持分层属性；阅读内容的透明度由渲染层单独控制，按钮不会随之变淡。
+    opacity: 0.99,
     show: false,
     webPreferences: {
       preload: PRELOAD_JS,
@@ -521,10 +515,11 @@ export function createWindow(kind: WindowKind): BrowserWindow {
 
   windows.set(kind, win)
 
+  const route = kind === 'account' ? panelPath : '/web'
   if (DEV_URL) {
-    win.loadURL(`${DEV_URL}#/${kind}`)
+    win.loadURL(`${DEV_URL}#${route}`)
   } else {
-    win.loadFile(RENDERER_HTML, { hash: `/${kind}` })
+    win.loadFile(RENDERER_HTML, { hash: route })
   }
 
   win.webContents.on('did-fail-load', (_event, code, description) => {
@@ -621,26 +616,20 @@ export function openWindow(kind: WindowKind): void {
 
 /**
  * 首页 / 设置 / 我的共用同一个面板窗口，绝不新建第二个非阅读窗口。
- * 切回面板时销毁阅读窗口；下次打开阅读窗口会按保存的最新网址重新加载。
+ * 切回面板时保留阅读窗口，设置页可以直接操作当前可见的微信读书页面。
  */
 export function openPanel(path: PanelPath): void {
-  const reader = getWindow('web')
-  if (reader && !reader.isDestroyed()) {
-    reader.hide()
-    // 延迟销毁：调用方可能就是阅读窗口的渲染进程，立刻 destroy 会掐断 IPC 回包
-    setTimeout(() => {
-      if (!reader.isDestroyed()) reader.destroy()
-    }, 120)
-  }
-  const win = createWindow('account')
+  const existingPanel = getWindow('account')
+  const win = createWindow('account', path)
   if (!win.isVisible()) win.show()
   win.focus()
-  const sendRoute = (): void => {
-    if (!win.isDestroyed()) win.webContents.send(IPC.panelRoute, path)
+  if (existingPanel) {
+    const sendRoute = (): void => {
+      if (!win.isDestroyed()) win.webContents.send(IPC.panelRoute, path)
+    }
+    if (win.webContents.isLoadingMainFrame()) win.webContents.once('did-finish-load', sendRoute)
+    else sendRoute()
   }
-  sendRoute()
-  setTimeout(sendRoute, 250)
-  setTimeout(sendRoute, 800)
 }
 
 export function hideAll(): void {
@@ -737,7 +726,6 @@ export function showAll(): void {
     enforceOneLineHeight('web', win)
     logTrace(`[show] web bounds=${JSON.stringify(win.getBounds())}`)
   }
-  applyOpacity()
   bossHidden = false
   sendCommand('show')
   const shown = getWindow('web')
@@ -877,6 +865,7 @@ export function applyOneLineMode(active: boolean): void {
   if (!active) {
     oneLineActive = false
     oneLineTargetHeight = null
+    oneLineToolbarHeight = 0
     oneLineAppliedHeight = null
     sendCommand('one-line-off')
     const restore = oneLinePrevHeight
@@ -913,7 +902,7 @@ export function applyOneLineMode(active: boolean): void {
  */
 function enforceOneLineHeight(kind: WindowKind, win: BrowserWindow): void {
   if (kind !== 'web' || !oneLineActive || oneLineApplying || win.isDestroyed()) return
-  const target = oneLineAppliedHeight ?? oneLineTargetHeight
+  const target = getOneLineHeight()
   if (target === null) return
   const bounds = win.getBounds()
   if (Math.abs(bounds.height - target) <= 1) return
@@ -925,20 +914,23 @@ function enforceOneLineHeight(kind: WindowKind, win: BrowserWindow): void {
  * 渲染层量出的一行文字高度（CSS px × 页面缩放 = DIP）回报入口。
  * 只在一行模式激活时生效；系统有最小高度时以实际拿到的高度为准，不反复重试。
  */
-export function applyOneLineHeight(height: number): void {
+export function applyOneLineHeight(height: number, toolbarHeight = 0): void {
   const win = getWindow('web')
   if (!win || win.isDestroyed() || !oneLineActive || !Number.isFinite(height)) return
-  const target = Math.round(Math.min(400, Math.max(16, height)))
-  oneLineTargetHeight = target
+  const lineHeight = Math.round(Math.min(400, Math.max(16, height)))
+  const extraHeight = Math.round(Math.min(100, Math.max(0, toolbarHeight)))
+  const target = lineHeight + extraHeight
+  oneLineTargetHeight = lineHeight
+  oneLineToolbarHeight = extraHeight
   oneLineAppliedHeight = null
   // 记住实测行高：下次启动直接用这个高度打开，不再等网页测完再缩
   const allBounds = getSettings().bounds ?? {}
   const savedWeb = allBounds.web
-  if (savedWeb && savedWeb.oneLineHeight !== target) {
-    setSettings({ bounds: { ...allBounds, web: { ...savedWeb, oneLineHeight: target } } })
+  if (savedWeb && savedWeb.oneLineHeight !== lineHeight) {
+    setSettings({ bounds: { ...allBounds, web: { ...savedWeb, oneLineHeight: lineHeight } } })
   }
   const apply = (): void => {
-    if (win.isDestroyed() || !oneLineActive || oneLineTargetHeight !== target) return
+    if (win.isDestroyed() || !oneLineActive || oneLineTargetHeight !== lineHeight || oneLineToolbarHeight !== extraHeight) return
     const bounds = win.getBounds()
     if (oneLineAppliedHeight !== null && bounds.height === oneLineAppliedHeight) return
     if (oneLineAppliedHeight === null && bounds.height === target) {
@@ -965,16 +957,9 @@ export function applyOneLineHeight(height: number): void {
   apply()
   for (const delay of [120, 400]) {
     setTimeout(() => {
-      if (!win.isDestroyed() && oneLineActive && oneLineTargetHeight === target && oneLineAppliedHeight === null) apply()
+      if (!win.isDestroyed() && oneLineActive && oneLineTargetHeight === lineHeight && oneLineToolbarHeight === extraHeight && oneLineAppliedHeight === null) apply()
     }, delay)
   }
-}
-
-function applyOpacity(): void {
-  // 去背景开启时窗口本身不压淡；透明度设成 1 会让透明窗口失效变黑，用 0.99
-  const s = getSettings()
-  const value = s.textOnly ? 0.99 : clampOpacity(s.opacity)
-  getWindow('web')?.setOpacity(value)
 }
 
 export function applyAlwaysOnTop(value: boolean): void {
@@ -1001,7 +986,6 @@ export function applyAutoLaunch(value: boolean): void {
 
 subscribe((next: AppSettings, prev: AppSettings) => {
   broadcast(IPC.settingsChanged, next)
-  if (next.opacity !== prev.opacity || next.textOnly !== prev.textOnly) applyOpacity()
   if (next.alwaysOnTop !== prev.alwaysOnTop) applyAlwaysOnTop(next.alwaysOnTop)
   if (next.autoLaunch !== prev.autoLaunch) applyAutoLaunch(next.autoLaunch)
   // 专注吸附模式与贴顶吸附共用 lineSnap 开关：开=收工具条并贴顶吸附，关=展开工具条

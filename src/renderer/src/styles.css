@@ -1328,20 +1328,6 @@ input[type="color"] {
   flex-direction: column;
 }
 
-/* 网页可见区。单行专注下高度锁定为一个行距，网页本身仍是 320px 高（测量需要
-   多行），多出来的部分被裁掉；窗口其余区域显示 .win 的背景。 */
-.webview-clip {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.webview-clip.is-one-line {
-  flex: 0 0 auto;
-}
-
 .reading-webview {
   flex: 1;
   width: 100%;
@@ -1432,6 +1418,42 @@ input[type="color"] {
   -webkit-app-region: drag;
 }
 
+.drag-strip.is-one-line {
+  left: 8px;
+  right: 8px;
+  -webkit-app-region: no-drag;
+  pointer-events: none;
+}
+
+.drag-strip.is-one-line .toolbar-handle {
+  pointer-events: auto;
+}
+
+.window-move-grip {
+  position: absolute;
+  top: 4px;
+  left: 42px;
+  z-index: 40;
+  width: 34px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--moss-line);
+  border-radius: 11px;
+  background: var(--paper);
+  color: var(--moss-deep);
+  cursor: move;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  transition: background 0.16s ease, opacity 0.16s ease;
+}
+
+.window-move-grip svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
 .toolbar-handle {
   position: absolute;
   top: 4px;
@@ -1461,21 +1483,26 @@ input[type="color"] {
   pointer-events: none;
 }
 
-.toolbar-handle:hover {
+.toolbar-handle:hover,
+.window-move-grip:hover {
   background: var(--moss-soft);
 }
 
-/* 收起后先留一点可见度，3 秒后淡出；鼠标移上来再显示 */
-.toolbar-handle.is-hidden {
+/* 收起后先留一点可见度，1 秒后淡出；鼠标移上来再显示 */
+.toolbar-handle.is-hidden,
+.window-move-grip.is-hidden {
   opacity: 0.55;
 }
 
-.toolbar-handle.is-hidden.is-faded {
+.toolbar-handle.is-hidden.is-faded,
+.window-move-grip.is-hidden.is-faded {
   opacity: 0;
 }
 
 .toolbar-handle.is-hidden:hover,
-.toolbar-handle.is-hidden.is-faded:hover {
+.toolbar-handle.is-hidden.is-faded:hover,
+.window-move-grip.is-hidden:hover,
+.window-move-grip.is-hidden.is-faded:hover {
   opacity: 1;
 }
 
@@ -1955,7 +1982,126 @@ input[type="color"] {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+}
+
+.wx-entry-open {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wx-entry-open:hover {
+  background: var(--paper);
+}
+
+.wx-settings-toggle {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.wx-settings-toggle:hover,
+.wx-settings-toggle[aria-expanded="true"] {
+  background: var(--paper);
+  color: var(--accent-deep);
+}
+
+.wx-settings-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wx-reading-settings {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.wx-reading-settings-head {
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wx-reading-settings-hint {
+  margin: 10px 0 2px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.wx-reading-settings-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wx-reading-settings-empty .wx-reading-settings-hint {
+  flex: 1;
+}
+
+.wx-open-inline {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.wx-open-inline:hover {
+  background: var(--paper-2);
+}
+
+.wx-reading-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.wx-reading-settings-row > span:first-child,
+.wx-reading-settings-row > label {
+  flex: 0 0 56px;
+}
+
+.wx-reading-settings-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.wx-reading-settings-value {
+  width: 30px;
+  color: var(--accent-deep);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .wx-pill {

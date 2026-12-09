@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { settings, updateSettings } from '../store'
+import { flash, settings, updateSettings } from '../store'
+import type { WereadReadingPreferences } from '../../../shared'
 import { closeWindow, hideWindow } from '../windowControl'
+import SettingGearIcon from '../components/SettingGearIcon.vue'
 import appIcon from '../assets/qingyue-icon.png'
 
 /** 首页：网址/搜索 + 微信读书入口 + 我的站点 + 最近阅读。此页与设置/我的共用同一个面板窗口。
@@ -77,8 +79,10 @@ function normalize(value: string): string {
 /** 打开独立的阅读窗口；网址先写回设置，阅读窗口创建时按它加载。 */
 async function openReader(rawUrl?: string): Promise<void> {
   const url = rawUrl ? normalize(rawUrl) : settings.webUrl
+  if (isWereadUrl(url)) wereadReadingLoading.value = true
   await updateSettings({ webUrl: url })
   await window.api.openWindow('web')
+  if (isWereadUrl(url)) window.setTimeout(() => void refreshWereadReading(), 800)
 }
 
 async function openHomeInput(): Promise<void> {
@@ -320,7 +324,45 @@ function commitRename(): void {
 }
 
 const wereadLoggedIn = ref(false)
+const wereadSettingsOpen = ref(false)
+const wereadReading = ref<WereadReadingPreferences>({
+  available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0
+})
+const wereadReadingLoading = ref(false)
+const wereadReadingBusy = ref(false)
+const wereadWindowOpen = ref(false)
 let offWereadState: (() => void) | null = null
+
+async function refreshWereadReading(): Promise<void> {
+  wereadReadingLoading.value = true
+  try {
+    wereadReading.value = await window.api.wereadReadingGet()
+    wereadWindowOpen.value = wereadReading.value.available
+  } catch {
+    wereadReading.value = { available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0 }
+    wereadWindowOpen.value = false
+  } finally {
+    wereadReadingLoading.value = false
+  }
+}
+
+function toggleWereadSettings(): void {
+  wereadSettingsOpen.value = !wereadSettingsOpen.value
+  if (wereadSettingsOpen.value) void refreshWereadReading()
+}
+
+async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<void> {
+  if (wereadReadingBusy.value) return
+  wereadReadingBusy.value = true
+  try {
+    wereadReading.value = await window.api.wereadReadingSet(change)
+  } catch (error) {
+    flash(error instanceof Error ? error.message : '微信读书设置未生效')
+    await refreshWereadReading()
+  } finally {
+    wereadReadingBusy.value = false
+  }
+}
 
 async function refreshWereadState(): Promise<void> {
   try {
@@ -499,6 +541,8 @@ function onVisibilityChange(): void {
   if (!document.hidden) {
     refreshRecent()
     void refreshWereadState()
+    void refreshWereadReading()
+    if (wereadSettingsOpen.value) void refreshWereadReading()
   }
 }
 
@@ -511,6 +555,7 @@ onMounted(() => {
   refreshRecent()
   window.addEventListener('storage', onStorage)
   void refreshWereadState()
+  void refreshWereadReading()
   // 渲染层热更新后主进程可能还是旧版（没有这两个接口）：等 dev 重启再接上，不在这里报错
   if (typeof window.api.wereadGetState === 'function') {
     offWereadState = window.api.onWereadState((state) => {
@@ -568,7 +613,7 @@ onUnmounted(() => {
           tabindex="0"
           :aria-label="`${wereadName}（${wereadLoggedIn ? '已登录' : '未登录'}），点击进入`"
           @click="onEntryClick"
-          @keydown.enter="onEntryClick"
+          @keydown.enter.self="onEntryClick"
         >
           <div class="wx-entry-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
@@ -601,9 +646,35 @@ onUnmounted(() => {
             <span class="wx-pill" :class="wereadLoggedIn ? 'on' : 'off'">{{ wereadLoggedIn ? '已登录' : '未登录' }}</span>
           </div>
           <div class="wx-entry-side">
+            <button class="wx-entry-open" type="button" @click.stop="onEntryClick">{{ wereadWindowOpen ? '已打开' : '打开窗口' }}</button>
             <button v-if="wereadLoggedIn" class="wx-logout" type="button" @click.stop="logoutWeread">退出</button>
             <button v-else class="wx-logout" type="button" @click.stop="openLogin">登录</button>
+            <button class="wx-settings-toggle" type="button" title="微信读书阅读设置" aria-label="微信读书阅读设置" aria-controls="wx-reading-settings" :aria-expanded="wereadSettingsOpen" @click.stop="toggleWereadSettings">
+              <SettingGearIcon />
+            </button>
           </div>
+        </div>
+        <div v-if="wereadSettingsOpen" id="wx-reading-settings" class="wx-reading-settings">
+          <div class="wx-reading-settings-head">阅读外观</div>
+          <p v-if="wereadReadingLoading" class="wx-reading-settings-hint">正在读取微信读书设置…</p>
+          <div v-else-if="!wereadReading.available" class="wx-reading-settings-empty">
+            <p class="wx-reading-settings-hint">{{ wereadReading.error || '微信读书窗口尚未打开。' }}</p>
+            <button class="wx-open-inline" type="button" @click="onEntryClick">{{ wereadWindowOpen ? '进入阅读' : '打开窗口' }}</button>
+          </div>
+          <template v-else>
+            <div class="wx-reading-settings-row">
+              <span>阅读主题</span>
+              <div class="seg" aria-label="微信读书阅读主题">
+                <button :class="{ on: wereadReading.theme === 'light' }" :disabled="wereadReadingBusy" type="button" @click="setWereadReading({ theme: 'light' })">浅色</button>
+                <button :class="{ on: wereadReading.theme === 'dark' }" :disabled="wereadReadingBusy" type="button" @click="setWereadReading({ theme: 'dark' })">深色</button>
+              </div>
+            </div>
+            <div v-if="wereadReading.fontSizeLevel !== null && wereadReading.fontSizeLevelCount > 1" class="wx-reading-settings-row">
+              <label for="wx-font-size">字号大小</label>
+              <input id="wx-font-size" type="range" min="1" :max="wereadReading.fontSizeLevelCount" step="1" :value="wereadReading.fontSizeLevel" :disabled="wereadReadingBusy" @change="setWereadReading({ fontSizeLevel: Number(($event.target as HTMLInputElement).value) })" />
+              <span class="wx-reading-settings-value">{{ wereadReading.fontSizeLevel }}/{{ wereadReading.fontSizeLevelCount }}</span>
+            </div>
+          </template>
         </div>
       </section>
 

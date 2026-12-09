@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
 import type { WebpageSettingApi } from '../shared/api'
-import type { AppSettings, PanelPath, WereadState, WindowCommand, WindowKind } from '../shared'
+import type { AppSettings, PanelPath, WereadReadingPreferences, WereadState, WindowCommand, WindowKind } from '../shared'
 import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -25,13 +25,16 @@ const api: WebpageSettingApi = {
   resizeWindowBy: (edge: string, dx: number, dy: number) =>
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
-  oneLineFit: (height: number) => ipcRenderer.invoke(IPC.oneLineFit, height),
+  oneLineFit: (height: number, toolbarHeight = 0) => ipcRenderer.invoke(IPC.oneLineFit, height, toolbarHeight),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   fetchSiteTitle: (url: string) => ipcRenderer.invoke(IPC.fetchTitle, url),
 
   wereadGetState: () => ipcRenderer.invoke(IPC.wereadStateGet),
   onWereadState: (cb) => on<WereadState>(IPC.wereadState, cb),
   wereadLogout: () => ipcRenderer.invoke(IPC.wereadLogout),
+  wereadReadingGet: () => ipcRenderer.invoke(IPC.wereadReadingGet),
+  wereadReadingSet: (change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }) =>
+    ipcRenderer.invoke(IPC.wereadReadingSet, change) as Promise<WereadReadingPreferences>,
 
   authGetState: () => ipcRenderer.invoke(IPC.stateGet),
   authApi: <T>(call: AuthApiCall) => ipcRenderer.invoke(IPC.api, call) as Promise<AuthResponse<T>>,
