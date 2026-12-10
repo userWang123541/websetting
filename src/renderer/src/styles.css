@@ -126,7 +126,7 @@ select:focus-visible,
   background: transparent;
 }
 
-.app-shell.text-only {
+.app-shell.is-web {
   background: transparent;
   box-shadow: none;
 }

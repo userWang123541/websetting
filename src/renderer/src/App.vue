@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import ResizeEdges from './components/ResizeEdges.vue'
 import SettingGearIcon from './components/SettingGearIcon.vue'
 import { auth } from './auth'
-import { settings } from './store'
 
 type NavKey = 'home' | 'setting' | 'account'
 
@@ -50,8 +49,7 @@ onUnmounted(() => {
     :class="{
       'is-web': active === 'web',
       'is-quit': active === 'quit',
-      'is-home': active === 'home',
-      'text-only': active === 'web' && settings.textOnly
+      'is-home': active === 'home'
     }"
   >
     <div class="route-view">

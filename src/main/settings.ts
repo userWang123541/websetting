@@ -9,8 +9,7 @@ type Listener = (next: AppSettings, prev: AppSettings) => void
 let cache: AppSettings | null = null
 const listeners: Listener[] = []
 
-/** 配置文件可能被手工改坏：非数字/超范围时回退默认值，避免 NaN 传进
- *  BrowserWindow 透明度、setZoomFactor 等接口导致启动异常或滚动失效。 */
+/** 配置文件可能被手工改坏；过滤非数字并限制范围，避免无效值进入渲染和缩放逻辑。 */
 function num(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, value))

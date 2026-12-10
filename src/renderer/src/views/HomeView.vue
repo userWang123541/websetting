@@ -332,6 +332,7 @@ const wereadReadingLoading = ref(false)
 const wereadReadingBusy = ref(false)
 const wereadWindowOpen = ref(false)
 let offWereadState: (() => void) | null = null
+let pendingFontSizeLevel: number | null = null
 
 async function refreshWereadReading(): Promise<void> {
   wereadReadingLoading.value = true
@@ -352,11 +353,24 @@ function toggleWereadSettings(): void {
 }
 
 async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<void> {
+  if ('fontSizeLevel' in change) {
+    pendingFontSizeLevel = change.fontSizeLevel
+    wereadReading.value.fontSizeLevel = change.fontSizeLevel
+  }
   if (wereadReadingBusy.value) return
   wereadReadingBusy.value = true
   try {
-    wereadReading.value = await window.api.wereadReadingSet(change)
+    let next = change
+    while (true) {
+      if ('fontSizeLevel' in next) pendingFontSizeLevel = null
+      const result = await window.api.wereadReadingSet(next)
+      wereadReading.value = result
+      if (pendingFontSizeLevel === null || pendingFontSizeLevel === result.fontSizeLevel) break
+      next = { fontSizeLevel: pendingFontSizeLevel }
+      wereadReading.value.fontSizeLevel = pendingFontSizeLevel
+    }
   } catch (error) {
+    pendingFontSizeLevel = null
     flash(error instanceof Error ? error.message : '微信读书设置未生效')
     await refreshWereadReading()
   } finally {
@@ -671,7 +685,7 @@ onUnmounted(() => {
             </div>
             <div v-if="wereadReading.fontSizeLevel !== null && wereadReading.fontSizeLevelCount > 1" class="wx-reading-settings-row">
               <label for="wx-font-size">字号大小</label>
-              <input id="wx-font-size" type="range" min="1" :max="wereadReading.fontSizeLevelCount" step="1" :value="wereadReading.fontSizeLevel" :disabled="wereadReadingBusy" @change="setWereadReading({ fontSizeLevel: Number(($event.target as HTMLInputElement).value) })" />
+              <input id="wx-font-size" type="range" min="1" :max="wereadReading.fontSizeLevelCount" step="1" :value="wereadReading.fontSizeLevel" @input="setWereadReading({ fontSizeLevel: Number(($event.target as HTMLInputElement).value) })" />
               <span class="wx-reading-settings-value">{{ wereadReading.fontSizeLevel }}/{{ wereadReading.fontSizeLevelCount }}</span>
             </div>
           </template>

@@ -1,8 +1,7 @@
 import { app, session, webContents } from 'electron'
 import type { WebContents } from 'electron'
 import type { WereadReadingPreferences } from '../shared'
-import { getSettings } from './settings'
-import { getWindow, sendCommand } from './windows'
+import { getWindow } from './windows'
 
 /**
  * 微信读书登录态：不自己存账号，直接看默认会话里 weread 域的 Cookie。
@@ -29,26 +28,6 @@ function readerGuest() {
   }) ?? null
 }
 
-const RESTORE_WEREAD_UI_SCRIPT = `(() => {
-  const key = '__webpage_setting_hide_weread_ui';
-  const state = window[key];
-  if (!state) return false;
-  try { state.observer?.disconnect(); } catch {}
-  if (state.timer) clearInterval(state.timer);
-  for (const el of state.hidden || []) {
-    try {
-      if (el.__wsHidePrev) el.style.setProperty('display', el.__wsHidePrev, 'important');
-      else el.style.removeProperty('display');
-      delete el.__wsHidePrev;
-    } catch {}
-  }
-  if (state.sheet && document.adoptedStyleSheets) {
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== state.sheet);
-  }
-  window[key] = null;
-  return true;
-})()`
-
 const READ_WEREAD_STATE_SCRIPT = `(() => {
   const level = document.body.className.match(/wr_reader_font_size_level_(\\d+)/);
   return {
@@ -61,71 +40,6 @@ const READ_WEREAD_STATE_SCRIPT = `(() => {
 
 async function readWereadState(guest: WebContents): Promise<WereadReadingPreferences> {
   return await guest.executeJavaScript(READ_WEREAD_STATE_SCRIPT) as WereadReadingPreferences
-}
-
-async function prepareWereadInput(guest: WebContents): Promise<void> {
-  const readerWindow = getWindow('web')
-  if (readerWindow && !readerWindow.isDestroyed()) {
-    // 面板窗口与阅读窗口可以同时可见，但面板获得焦点时，guest 仅调用 focus() 不会重新激活宿主窗口。
-    // 先激活宿主，再把焦点交给 guest，sendInputEvent 才会沿着真实阅读页的输入链路处理。
-    if (!readerWindow.isVisible()) readerWindow.show()
-    readerWindow.focus()
-    readerWindow.webContents.focus()
-  }
-  guest.focus()
-  await new Promise((resolve) => setTimeout(resolve, 80))
-}
-
-async function clickWereadRect(guest: WebContents, rect: { x: number; y: number }): Promise<void> {
-  await prepareWereadInput(guest)
-  const x = Math.round(rect.x)
-  const y = Math.round(rect.y)
-  guest.sendInputEvent({ type: 'mouseMove', x, y })
-  guest.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
-  guest.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
-  await new Promise((resolve) => setTimeout(resolve, 350))
-}
-
-async function dragWereadRect(guest: WebContents, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
-  await prepareWereadInput(guest)
-  const startX = Math.round(from.x)
-  const startY = Math.round(from.y)
-  const endX = Math.round(to.x)
-  const endY = Math.round(to.y)
-  guest.sendInputEvent({ type: 'mouseMove', x: startX, y: startY })
-  guest.sendInputEvent({ type: 'mouseDown', x: startX, y: startY, button: 'left', clickCount: 1 })
-  for (let step = 1; step <= 8; step += 1) {
-    guest.sendInputEvent({
-      type: 'mouseMove',
-      x: Math.round(startX + (endX - startX) * step / 8),
-      y: Math.round(startY + (endY - startY) * step / 8)
-    })
-  }
-  guest.sendInputEvent({ type: 'mouseUp', x: endX, y: endY, button: 'left', clickCount: 1 })
-  await new Promise((resolve) => setTimeout(resolve, 500))
-}
-
-async function restoreWereadUi(guest: WebContents): Promise<void> {
-  await guest.executeJavaScript(RESTORE_WEREAD_UI_SCRIPT).catch(() => undefined)
-}
-
-async function locateWereadControl(guest: WebContents, selector: string): Promise<{ x: number; y: number } | null> {
-  return await guest.executeJavaScript(`(() => {
-    const node = document.querySelector(${JSON.stringify(selector)});
-    if (!node) return null;
-    const rect = node.getBoundingClientRect();
-    return rect.width && rect.height ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
-  })()`) as { x: number; y: number } | null
-}
-
-async function locateWereadFontDot(guest: WebContents, level: number): Promise<{ x: number; y: number } | null> {
-  return await guest.executeJavaScript(`(() => {
-    const nodes = [...document.querySelectorAll('.reader_font_control_slider_track_level_dot')];
-    const node = nodes[${level - 1}];
-    if (!node) return null;
-    const rect = node.getBoundingClientRect();
-    return rect.width && rect.height ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
-  })()`) as { x: number; y: number } | null
 }
 
 export async function wereadReadingGet(): Promise<WereadReadingPreferences> {
@@ -141,6 +55,22 @@ export async function wereadReadingGet(): Promise<WereadReadingPreferences> {
   }
 }
 
+const READER_COMPONENT_SCRIPT = `(() => {
+  let node = document.querySelector('.readerControls');
+  while (node) {
+    let vm = node.__vue__;
+    while (vm) {
+      if (typeof vm.handleClickControls === 'function' && typeof vm.changeFontSize === 'function') {
+        window.__webpageSettingReaderVm = vm;
+        return true;
+      }
+      vm = vm.$parent;
+    }
+    node = node.parentElement;
+  }
+  return false;
+})()`
+
 export async function wereadReadingSet(
   change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }
 ): Promise<WereadReadingPreferences> {
@@ -148,43 +78,25 @@ export async function wereadReadingSet(
   if (!guest) throw new Error('请先打开微信读书的阅读页面')
   if ('theme' in change && change.theme !== 'light' && change.theme !== 'dark') throw new Error('主题值无效')
   if ('fontSizeLevel' in change && (!Number.isInteger(change.fontSizeLevel) || change.fontSizeLevel < 1 || change.fontSizeLevel > WEREAD_FONT_SIZE_LEVEL_COUNT)) throw new Error('字号值无效')
-  const readerWindow = getWindow('web')
-  const originalBounds = readerWindow?.getBounds()
-  const panelWindow = getWindow('account')
-  if (readerWindow && originalBounds && getSettings().lineSnap) {
-    readerWindow.setBounds({ ...originalBounds, height: Math.max(originalBounds.height, 600) })
-    await new Promise((resolve) => setTimeout(resolve, 120))
-  }
-  await restoreWereadUi(guest)
-  try {
-    if ('theme' in change) {
-      const state = await readWereadState(guest)
-      if (state.theme !== change.theme) {
-        const rect = await locateWereadControl(guest, '.readerControls button.dark, .readerControls button.white')
-        if (!rect) throw new Error('微信读书主题按钮尚未加载')
-        await clickWereadRect(guest, rect)
-      }
-    } else {
-      const state = await readWereadState(guest)
-      if (state.fontSizeLevel === null) throw new Error('微信读书字号尚未加载')
-      const fontButton = await locateWereadControl(guest, '.readerControls .fontSizeButton')
-      if (!fontButton) throw new Error('微信读书字号按钮尚未加载')
-      await clickWereadRect(guest, fontButton)
-      const currentDot = await locateWereadFontDot(guest, state.fontSizeLevel)
-      const dot = await locateWereadFontDot(guest, change.fontSizeLevel)
-      if (!currentDot || !dot) throw new Error('微信读书字号滑块尚未加载')
-      await dragWereadRect(guest, currentDot, dot)
-    }
+  const current = await readWereadState(guest)
+  if ('theme' in change && current.theme === change.theme) return current
+  if ('fontSizeLevel' in change && current.fontSizeLevel === change.fontSizeLevel) return current
+  if (!await guest.executeJavaScript(READER_COMPONENT_SCRIPT)) throw new Error('微信读书阅读器尚未加载')
+  const action = 'theme' in change
+    ? `window.__webpageSettingReaderVm.handleClickControls('theme')`
+    : `window.__webpageSettingReaderVm.changeFontSize(${change.fontSizeLevel})`
+  await guest.executeJavaScript(`Promise.resolve(${action}).then(() => true)`)
+  for (let attempt = 0; attempt < 50; attempt += 1) {
     const result = await readWereadState(guest)
-    if ('theme' in change && result.theme !== change.theme) throw new Error('微信读书主题切换未生效')
-    if ('fontSizeLevel' in change && result.fontSizeLevel !== change.fontSizeLevel) throw new Error('微信读书字号切换未生效')
-    return result
-  } finally {
-    if (readerWindow && originalBounds && !readerWindow.isDestroyed()) readerWindow.setBounds(originalBounds)
-    if (getSettings().lineSnap) sendCommand('refresh-weread-ui')
-    // 设置操作结束后把交互权还给面板，避免用户看到面板却无法继续点击。
-    if (panelWindow && !panelWindow.isDestroyed() && panelWindow.isVisible()) panelWindow.focus()
+    const matches = 'theme' in change ? result.theme === change.theme : result.fontSizeLevel === change.fontSizeLevel
+    if (matches) {
+      if ('theme' in change) return result
+      const ready = await guest.executeJavaScript(`window.__webpageSettingReaderVm.chapterContentState === 'DONE'`)
+      if (ready) return result
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
   }
+  throw new Error('微信读书阅读外观更新未生效')
 }
 /** 只认这两个实际登录凭证：wr_skey 是会话 key，wr_rt 是长效票据。 */
 const LOGIN_COOKIES = new Set(['wr_skey', 'wr_rt'])

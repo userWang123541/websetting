@@ -82,7 +82,7 @@ export const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
 /** 阅读内容透明度的合法范围，由设置层和设置页滑块共用。 */
-export const OPACITY_MIN = 0.2
+export const OPACITY_MIN = 0
 export const OPACITY_MAX = 1
 
 export const DEFAULT_SETTINGS: AppSettings = {

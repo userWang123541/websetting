@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ResizeEdges from '../components/ResizeEdges.vue'
 import WindowChrome from '../components/WindowChrome.vue'
 import { settings, updateSettings } from '../store'
-import { MOBILE_UA } from '../../../shared'
+import { MOBILE_UA, OPACITY_MAX, OPACITY_MIN } from '../../../shared'
 import type { WindowCommand } from '../../../shared'
 
 interface WebviewElement extends HTMLElement {
@@ -1873,7 +1873,7 @@ onUnmounted(() => {
           <template #actions>
             <div class="chrome-control chrome-opacity">
               <span>阅读透明度</span>
-              <input type="range" min="0.2" max="1" step="0.01" :value="settings.opacity" aria-label="阅读透明度" @input="updateSettings({ opacity: Number(($event.target as HTMLInputElement).value) })" />
+              <input type="range" :min="OPACITY_MIN" :max="OPACITY_MAX" step="0.01" :value="settings.opacity" aria-label="阅读透明度" @input="updateSettings({ opacity: Number(($event.target as HTMLInputElement).value) })" />
             </div>
             <div class="chrome-control">
               <span>去背景</span>
@@ -1892,7 +1892,7 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <div class="win-body">
+    <div class="win-body" :style="{ opacity: settings.opacity }">
       <webview
         ref="webview"
         class="reading-webview"
@@ -1901,7 +1901,6 @@ onUnmounted(() => {
         allowpopups
         :style="{
           background: settings.textOnly ? 'transparent' : 'var(--white)',
-          opacity: settings.textOnly ? 1 : settings.opacity,
           minHeight: settings.lineSnap ? '320px' : '0'
         }"
         @dom-ready="onDomReady"
