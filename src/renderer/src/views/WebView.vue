@@ -1014,6 +1014,7 @@ async function measureLine(
 }
 
 let oneLineHeightDip = 0
+const visibleLineHeight = ref(0)
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1033,6 +1034,8 @@ async function fitOneLineWindow(): Promise<void> {
     // 行距比字形高度还小时（负行距排版）至少露出完整字形。
     const ink = info?.found ? info.lineHeight : pixels?.lineHeight || 0
     const cssHeight = Math.max(pitch, Number.isFinite(ink) ? ink : 0)
+    // Windows 可能将窗口抬高到 36 DIP。正文单独裁到行距，避免窗口底边露出下一行。
+    visibleLineHeight.value = Math.max(Math.ceil(ink * settings.webZoom), Math.floor(pitch * settings.webZoom))
     const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
     oneLineHeightDip = height
     window.api.debugLog(
@@ -1892,7 +1895,11 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <div class="win-body" :style="{ opacity: settings.opacity }">
+    <div class="win-body" :style="{
+      opacity: settings.opacity,
+      maxHeight: settings.lineSnap && visibleLineHeight ? visibleLineHeight + 'px' : undefined,
+      overflow: settings.lineSnap ? 'hidden' : undefined
+    }">
       <webview
         ref="webview"
         class="reading-webview"

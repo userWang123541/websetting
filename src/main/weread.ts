@@ -55,21 +55,70 @@ export async function wereadReadingGet(): Promise<WereadReadingPreferences> {
   }
 }
 
-const READER_COMPONENT_SCRIPT = `(() => {
-  let node = document.querySelector('.readerControls');
-  while (node) {
-    let vm = node.__vue__;
-    while (vm) {
-      if (typeof vm.handleClickControls === 'function' && typeof vm.changeFontSize === 'function') {
-        window.__webpageSettingReaderVm = vm;
-        return true;
+async function clickReaderButton(guest: WebContents, selector: string): Promise<void> {
+  // 窄窗口的工具条在视口外，单行模式还会隐藏它。临时呈现原按钮，保留站点事件监听器。
+  const point = await guest.executeJavaScript(`(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    if (!button) throw Error('微信读书控件尚未加载');
+    const parent = button.parentNode, next = button.nextSibling;
+    const host = document.createElement('div');
+    host.popover = 'manual';
+    host.style.cssText = 'position:fixed;inset:0 auto auto 0;margin:0;padding:0;border:0;opacity:0';
+    document.body.append(host);
+    host.append(button);
+    host.showPopover();
+    window.__wrButtonClick = new Promise(resolve => {
+      function finish(received) {
+        clearTimeout(timer);
+        button.removeEventListener('click', onClick);
+        if (button.parentNode === host) parent.insertBefore(button, next?.parentNode === parent ? next : null);
+        host.remove();
+        resolve(received);
       }
-      vm = vm.$parent;
-    }
-    node = node.parentElement;
+      function onClick() { queueMicrotask(() => finish(true)); }
+      const timer = setTimeout(() => finish(false), 1500);
+      button.addEventListener('click', onClick, { once: true });
+    });
+    const r = button.getBoundingClientRect();
+    return { x: r.left + Math.min(8, r.width / 2), y: r.top + Math.min(8, r.height / 2) };
+  })()`);
+  const zoom = guest.getZoomFactor()
+  const x = Math.round(point.x * zoom), y = Math.round(point.y * zoom)
+  guest.sendInputEvent({ type: 'mouseMove', x, y })
+  guest.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x, y })
+  guest.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x, y })
+  if (!await guest.executeJavaScript('Promise.resolve(window.__wrButtonClick).finally(() => { delete window.__wrButtonClick })')) {
+    throw new Error('微信读书未收到设置点击')
   }
-  return false;
-})()`
+}
+
+const FONT_DOTS = '.reader_font_control_slider_track_level_dot'
+
+async function setReaderFont(guest: WebContents, level: number): Promise<void> {
+  const isOpen = () => guest.executeJavaScript(`!!document.querySelector('${FONT_DOTS}')?.getBoundingClientRect().width`)
+  const openedHere = !await isOpen()
+  if (openedHere) await clickReaderButton(guest, '.readerControls .fontSizeButton')
+  try {
+    for (let i = 0; i < 20; i++) {
+      if (await isOpen()) {
+        await guest.executeJavaScript(`(() => {
+          const dot = document.querySelectorAll('${FONT_DOTS}')[${level - 1}];
+          const r = dot.getBoundingClientRect();
+          dot.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+        })()`)
+        await new Promise(resolve => setTimeout(resolve, 150))
+        if ((await readWereadState(guest)).fontSizeLevel === level) return
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    throw new Error('微信读书未应用所选字号')
+  } finally {
+    if (openedHere && await isOpen()) {
+      await clickReaderButton(guest, '.readerControls .fontSizeButton')
+      for (let i = 0; i < 20 && await isOpen(); i++) await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+}
 
 export async function wereadReadingSet(
   change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }
@@ -81,19 +130,12 @@ export async function wereadReadingSet(
   const current = await readWereadState(guest)
   if ('theme' in change && current.theme === change.theme) return current
   if ('fontSizeLevel' in change && current.fontSizeLevel === change.fontSizeLevel) return current
-  if (!await guest.executeJavaScript(READER_COMPONENT_SCRIPT)) throw new Error('微信读书阅读器尚未加载')
-  const action = 'theme' in change
-    ? `window.__webpageSettingReaderVm.handleClickControls('theme')`
-    : `window.__webpageSettingReaderVm.changeFontSize(${change.fontSizeLevel})`
-  await guest.executeJavaScript(`Promise.resolve(${action}).then(() => true)`)
+  if ('theme' in change) await clickReaderButton(guest, '.readerControls button.white, .readerControls button.dark')
+  else await setReaderFont(guest, change.fontSizeLevel)
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const result = await readWereadState(guest)
     const matches = 'theme' in change ? result.theme === change.theme : result.fontSizeLevel === change.fontSizeLevel
-    if (matches) {
-      if ('theme' in change) return result
-      const ready = await guest.executeJavaScript(`window.__webpageSettingReaderVm.chapterContentState === 'DONE'`)
-      if (ready) return result
-    }
+    if (result.available && matches) return result
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   throw new Error('微信读书阅读外观更新未生效')
