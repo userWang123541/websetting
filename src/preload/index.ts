@@ -25,7 +25,7 @@ const api: WebpageSettingApi = {
   resizeWindowBy: (edge: string, dx: number, dy: number) =>
     ipcRenderer.invoke(IPC.windowResizeBy, edge, dx, dy),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.invoke(IPC.windowMoveBy, dx, dy),
-  oneLineFit: (height: number, toolbarHeight = 0) => ipcRenderer.invoke(IPC.oneLineFit, height, toolbarHeight),
+  oneLineFit: (height: number | null, toolbarHeight = 0) => ipcRenderer.invoke(IPC.oneLineFit, height, toolbarHeight),
   debugLog: (message: string) => ipcRenderer.send(IPC.debugLog, message),
   fetchSiteTitle: (url: string) => ipcRenderer.invoke(IPC.fetchTitle, url),
 

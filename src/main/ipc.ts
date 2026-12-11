@@ -104,7 +104,7 @@ export function registerIpc(): void {
     win.setPosition(bounds.x + sx, bounds.y + sy)
   })
   // 一行模式：渲染层量出真实行距后回报，由主进程把阅读窗口压到一行高
-  ipcMain.handle(IPC.oneLineFit, (_event, height: number, toolbarHeight = 0) => {
+  ipcMain.handle(IPC.oneLineFit, (_event, height: number | null, toolbarHeight = 0) => {
     applyOneLineHeight(height, toolbarHeight)
   })
   // 渲染层诊断日志：整行显示排查用，写入 trace.log

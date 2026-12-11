@@ -696,6 +696,10 @@ const DOM_LINE_SCRIPT = `
 
   var G = window.__webpageSettingSnap;
   if (!G) G = window.__webpageSettingSnap = {};
+  if (G.pageUrl !== location.href) {
+    G.pageUrl = location.href;
+    G.scroller = null;
+  }
 
   // 真滚动容器：微信读书正文是 body/html 滚动；个别布局用内部容器。
   function findScroller() {
@@ -718,7 +722,14 @@ const DOM_LINE_SCRIPT = `
     return best || se || document.body || document.documentElement;
   }
   var scroller = G.scroller;
-  if (!scroller || !scroller.isConnected || scroller.scrollHeight - scroller.clientHeight < 1) {
+  var scrollerVisible = false;
+  if (scroller && scroller.isConnected) {
+    var scrollStyle = window.getComputedStyle(scroller);
+    var scrollRect = scroller.getBoundingClientRect();
+    scrollerVisible = scrollStyle.display !== 'none' && scrollStyle.visibility !== 'hidden'
+      && (scroller === document.scrollingElement || (scrollRect.bottom > 0 && scrollRect.top < vh));
+  }
+  if (!scrollerVisible || scroller.scrollHeight - scroller.clientHeight < 1) {
     scroller = G.scroller = findScroller();
   }
   function isDocScroller(el) {
@@ -1015,6 +1026,7 @@ async function measureLine(
 
 let oneLineHeightDip = 0
 const visibleLineHeight = ref(0)
+const ONE_LINE_VERTICAL_PADDING = 3
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1026,6 +1038,13 @@ async function fitOneLineWindow(): Promise<void> {
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
   try {
+    const url = el.getURL()
+    if (url && /weread\.qq\.com/.test(url) && !/\/web\/reader\//.test(url)) {
+      oneLineHeightDip = 0
+      visibleLineHeight.value = 0
+      await window.api.oneLineFit(null)
+      return
+    }
     const info = await measureLine(el, null)
     const pixels = info && !info.found ? await measureLineByPixels(el, info.viewport) : null
     const pitch = info?.found ? info.linePitch || info.lineHeight : pixels?.linePitch || pixels?.lineHeight || 0
@@ -1036,7 +1055,7 @@ async function fitOneLineWindow(): Promise<void> {
     const cssHeight = Math.max(pitch, Number.isFinite(ink) ? ink : 0)
     // Windows 可能将窗口抬高到 36 DIP。正文单独裁到行距，避免窗口底边露出下一行。
     visibleLineHeight.value = Math.max(Math.ceil(ink * settings.webZoom), Math.floor(pitch * settings.webZoom))
-    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
+    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2 + ONE_LINE_VERTICAL_PADDING * 2
     oneLineHeightDip = height
     window.api.debugLog(
       `[one-line] pitch=${pitch.toFixed(1)}css ink=${ink.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
@@ -1496,8 +1515,15 @@ function recordHistory(url: string): void {
 }
 
 function onNavigated(): void {
-  lineSnapSettledY = Number.NaN
+  resetLineSnapState()
+  // 站内切章会保留旧章节节点，旧滚动容器仍 connected，必须重新定位当前正文。
+  void webview.value?.executeJavaScript('if (window.__webpageSettingSnap) window.__webpageSettingSnap.scroller = null').catch(() => {})
   scheduleLineSnap(300)
+  if (settings.lineSnap) {
+    void fitOneLineWindow()
+    domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 500))
+    domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 1500))
+  }
   const url = webview.value?.getURL?.()
   if (!url) return
   address.value = url
@@ -1901,7 +1927,9 @@ onUnmounted(() => {
 
     <div class="win-body" :style="{
       opacity: settings.opacity,
-      maxHeight: settings.lineSnap && visibleLineHeight ? visibleLineHeight + 'px' : undefined,
+      maxHeight: settings.lineSnap && visibleLineHeight ? visibleLineHeight + ONE_LINE_VERTICAL_PADDING * 2 + 'px' : undefined,
+      paddingBlock: settings.lineSnap ? ONE_LINE_VERTICAL_PADDING + 'px' : undefined,
+      background: settings.lineSnap && !settings.textOnly ? 'var(--white)' : undefined,
       overflow: settings.lineSnap ? 'hidden' : undefined
     }">
       <webview

@@ -17,6 +17,11 @@ const BASE: Record<WindowKind, { width: number; height: number }> = {
   web: { width: 1000, height: 700 },
   account: { width: 480, height: 660 }
 }
+const ONE_LINE_IDLE_HEIGHT = 56
+
+function isWereadWithoutBook(url: string): boolean {
+  return /weread\.qq\.com/.test(url) && !/\/web\/reader\//.test(url)
+}
 
 const windows = new Map<WindowKind, BrowserWindow>()
 const saveTimers = new Map<WindowKind, ReturnType<typeof setTimeout>>()
@@ -352,6 +357,7 @@ export function handleSessionEvents(): void {
 function initialBounds(kind: WindowKind): WindowBounds {
   const saved = getSettings().bounds?.[kind]
   const base = BASE[kind]
+  const idleOneLine = kind === 'web' && getSettings().lineSnap && isWereadWithoutBook(getSettings().webUrl)
   if (
     saved &&
     Number.isFinite(saved.x) &&
@@ -362,9 +368,9 @@ function initialBounds(kind: WindowKind): WindowBounds {
     saved.height > 0
   ) {
     const rect = { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
-    // 一行模式：用上次自动测得的高度打开；
-    // 正常高度仍保存在 saved.height 里，关掉开关时可还原。
-    if (
+    // 未选书时使用专注模式临时高度；进入正文才使用上次实测行高。
+    if (idleOneLine) rect.height = ONE_LINE_IDLE_HEIGHT
+    else if (
       kind === 'web' &&
       getSettings().lineSnap &&
       typeof saved.oneLineHeight === 'number' &&
@@ -394,9 +400,9 @@ function initialBounds(kind: WindowKind): WindowBounds {
   // 默认位置：屏幕底部居中（用户要求窗口默认停靠在最底部）
   return {
     x: Math.round(area.x + (area.width - base.width) / 2),
-    y: Math.round(area.y + area.height - base.height),
+    y: Math.round(area.y + area.height - (idleOneLine ? ONE_LINE_IDLE_HEIGHT : base.height)),
     width: base.width,
-    height: base.height
+    height: idleOneLine ? ONE_LINE_IDLE_HEIGHT : base.height
   }
 }
 
@@ -886,9 +892,10 @@ export function applyOneLineMode(active: boolean): void {
     const savedBounds = getSettings().bounds?.web
     const saved = savedBounds?.height
     const openedAtFocusHeight =
-      savedBounds?.oneLineHeight !== undefined &&
-      Math.abs(current - savedBounds.oneLineHeight) <= 4
-    const h = openedAtFocusHeight && saved ? saved : current >= 40 ? current : saved && saved >= 40 ? saved : BASE.web.height
+      (savedBounds?.oneLineHeight !== undefined && Math.abs(current - savedBounds.oneLineHeight) <= 4) ||
+      (isWereadWithoutBook(getSettings().webUrl) && Math.abs(current - ONE_LINE_IDLE_HEIGHT) <= 4)
+    const h = openedAtFocusHeight ? (saved && saved >= 40 ? saved : BASE.web.height)
+      : current >= 40 ? current : saved && saved >= 40 ? saved : BASE.web.height
     oneLinePrevHeight = h <= 4000 ? h : BASE.web.height
   }
   oneLineActive = true
@@ -914,9 +921,18 @@ function enforceOneLineHeight(kind: WindowKind, win: BrowserWindow): void {
  * 渲染层量出的一行文字高度（CSS px × 页面缩放 = DIP）回报入口。
  * 只在一行模式激活时生效；系统有最小高度时以实际拿到的高度为准，不反复重试。
  */
-export function applyOneLineHeight(height: number, toolbarHeight = 0): void {
+export function applyOneLineHeight(height: number | null, toolbarHeight = 0): void {
   const win = getWindow('web')
-  if (!win || win.isDestroyed() || !oneLineActive || !Number.isFinite(height)) return
+  if (!win || win.isDestroyed() || !oneLineActive) return
+  if (height === null) {
+    oneLineTargetHeight = ONE_LINE_IDLE_HEIGHT
+    oneLineToolbarHeight = 0
+    oneLineAppliedHeight = null
+    win.setBounds({ ...win.getBounds(), height: ONE_LINE_IDLE_HEIGHT })
+    oneLineAppliedHeight = win.getBounds().height
+    return
+  }
+  if (!Number.isFinite(height)) return
   const lineHeight = Math.round(Math.min(400, Math.max(16, height)))
   const extraHeight = Math.round(Math.min(100, Math.max(0, toolbarHeight)))
   const target = lineHeight + extraHeight
