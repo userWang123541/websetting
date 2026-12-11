@@ -333,13 +333,19 @@ const wereadReadingBusy = ref(false)
 const wereadWindowOpen = ref(false)
 let offWereadState: (() => void) | null = null
 let pendingFontSizeLevel: number | null = null
+let fontSizeCommitTimer: number | null = null
+let wereadReadingVersion = 0
 
 async function refreshWereadReading(): Promise<void> {
+  const version = wereadReadingVersion
   wereadReadingLoading.value = true
   try {
-    wereadReading.value = await window.api.wereadReadingGet()
-    wereadWindowOpen.value = wereadReading.value.available
+    const result = await window.api.wereadReadingGet()
+    if (version !== wereadReadingVersion) return
+    wereadReading.value = pendingFontSizeLevel === null ? result : { ...result, fontSizeLevel: pendingFontSizeLevel }
+    wereadWindowOpen.value = result.available
   } catch {
+    if (version !== wereadReadingVersion) return
     wereadReading.value = { available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0 }
     wereadWindowOpen.value = false
   } finally {
@@ -353,6 +359,7 @@ function toggleWereadSettings(): void {
 }
 
 async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<void> {
+  wereadReadingVersion += 1
   if ('fontSizeLevel' in change) {
     pendingFontSizeLevel = change.fontSizeLevel
     wereadReading.value.fontSizeLevel = change.fontSizeLevel
@@ -362,12 +369,16 @@ async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSize
   try {
     let next = change
     while (true) {
-      if ('fontSizeLevel' in next) pendingFontSizeLevel = null
       const result = await window.api.wereadReadingSet(next)
-      wereadReading.value = result
-      if (pendingFontSizeLevel === null || pendingFontSizeLevel === result.fontSizeLevel) break
-      next = { fontSizeLevel: pendingFontSizeLevel }
-      wereadReading.value.fontSizeLevel = pendingFontSizeLevel
+      wereadReadingVersion += 1
+      const pending = pendingFontSizeLevel
+      wereadReading.value = pending === null ? result : { ...result, fontSizeLevel: pending }
+      if (pending === null || pending === result.fontSizeLevel) {
+        pendingFontSizeLevel = null
+        break
+      }
+      if (fontSizeCommitTimer !== null) break
+      next = { fontSizeLevel: pending }
     }
   } catch (error) {
     pendingFontSizeLevel = null
@@ -376,6 +387,24 @@ async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSize
   } finally {
     wereadReadingBusy.value = false
   }
+}
+
+function onFontSizeInput(event: Event): void {
+  const level = Number((event.target as HTMLInputElement).value)
+  wereadReadingVersion += 1
+  pendingFontSizeLevel = level
+  wereadReading.value.fontSizeLevel = level
+  if (fontSizeCommitTimer !== null) clearTimeout(fontSizeCommitTimer)
+  fontSizeCommitTimer = window.setTimeout(() => {
+    fontSizeCommitTimer = null
+    void setWereadReading({ fontSizeLevel: level })
+  }, 250)
+}
+
+function onFontSizeChange(event: Event): void {
+  if (fontSizeCommitTimer !== null) clearTimeout(fontSizeCommitTimer)
+  fontSizeCommitTimer = null
+  void setWereadReading({ fontSizeLevel: Number((event.target as HTMLInputElement).value) })
 }
 
 async function refreshWereadState(): Promise<void> {
@@ -556,7 +585,6 @@ function onVisibilityChange(): void {
     refreshRecent()
     void refreshWereadState()
     void refreshWereadReading()
-    if (wereadSettingsOpen.value) void refreshWereadReading()
   }
 }
 
@@ -583,6 +611,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopPolling()
   if (undoTimer) clearTimeout(undoTimer)
+  if (fontSizeCommitTimer !== null) clearTimeout(fontSizeCommitTimer)
   offWereadState?.()
   window.removeEventListener('storage', onStorage)
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -685,7 +714,7 @@ onUnmounted(() => {
             </div>
             <div v-if="wereadReading.fontSizeLevel !== null && wereadReading.fontSizeLevelCount > 1" class="wx-reading-settings-row">
               <label for="wx-font-size">字号大小</label>
-              <input id="wx-font-size" type="range" min="1" :max="wereadReading.fontSizeLevelCount" step="1" :value="wereadReading.fontSizeLevel" @input="setWereadReading({ fontSizeLevel: Number(($event.target as HTMLInputElement).value) })" />
+              <input id="wx-font-size" type="range" min="1" :max="wereadReading.fontSizeLevelCount" step="1" :value="wereadReading.fontSizeLevel" @input="onFontSizeInput" @change="onFontSizeChange" />
               <span class="wx-reading-settings-value">{{ wereadReading.fontSizeLevel }}/{{ wereadReading.fontSizeLevelCount }}</span>
             </div>
           </template>

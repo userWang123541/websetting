@@ -1604,7 +1604,11 @@ function onCommand(command: WindowCommand): void {
     if (settings.lineSnap) {
       resetLineSnapState()
       scheduleLineSnap(100)
-      window.setTimeout(() => void fitOneLineWindow(), 300)
+      domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 300))
+      domReadyTimers.push(window.setTimeout(() => {
+        void fitOneLineWindow()
+        scheduleLineSnap(0)
+      }, 1200))
     }
   } else if (command === 'refresh-weread-ui') {
     syncWereadUi()

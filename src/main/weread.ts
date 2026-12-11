@@ -92,32 +92,30 @@ async function clickReaderButton(guest: WebContents, selector: string): Promise<
   }
 }
 
-const FONT_DOTS = '.reader_font_control_slider_track_level_dot'
-
 async function setReaderFont(guest: WebContents, level: number): Promise<void> {
-  const isOpen = () => guest.executeJavaScript(`!!document.querySelector('${FONT_DOTS}')?.getBoundingClientRect().width`)
-  const openedHere = !await isOpen()
-  if (openedHere) await clickReaderButton(guest, '.readerControls .fontSizeButton')
-  try {
-    for (let i = 0; i < 20; i++) {
-      if (await isOpen()) {
-        await guest.executeJavaScript(`(() => {
-          const dot = document.querySelectorAll('${FONT_DOTS}')[${level - 1}];
-          const r = dot.getBoundingClientRect();
-          dot.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
-        })()`)
-        await new Promise(resolve => setTimeout(resolve, 150))
-        if ((await readWereadState(guest)).fontSizeLevel === level) return
-      }
-      await new Promise(resolve => setTimeout(resolve, 50))
+  // 单行专注会隐藏微信读书控件；直接写它自己的阅读偏好，再由站点重新加载排版。
+  const changed = await guest.executeJavaScript(`(() => {
+    const raw = localStorage.getItem('wrLocalSetting');
+    const setting = raw ? JSON.parse(raw) : {};
+    if (setting.fontSizeLevel === ${level}) return false;
+    localStorage.setItem('wrLocalSetting', JSON.stringify({ ...setting, fontSizeLevel: ${level} }));
+    return true;
+  })()`) as boolean
+  if (!changed && (await readWereadState(guest)).fontSizeLevel === level) return
+
+  await new Promise<void>((resolve, reject) => {
+    const finish = (): void => {
+      clearTimeout(timeout)
+      guest.off('did-finish-load', finish)
+      resolve()
     }
-    throw new Error('微信读书未应用所选字号')
-  } finally {
-    if (openedHere && await isOpen()) {
-      await clickReaderButton(guest, '.readerControls .fontSizeButton')
-      for (let i = 0; i < 20 && await isOpen(); i++) await new Promise(resolve => setTimeout(resolve, 50))
-    }
-  }
+    const timeout = setTimeout(() => {
+      guest.off('did-finish-load', finish)
+      reject(new Error('微信读书重新加载超时'))
+    }, 20000)
+    guest.once('did-finish-load', finish)
+    guest.reload()
+  })
 }
 
 export async function wereadReadingSet(
@@ -129,7 +127,6 @@ export async function wereadReadingSet(
   if ('fontSizeLevel' in change && (!Number.isInteger(change.fontSizeLevel) || change.fontSizeLevel < 1 || change.fontSizeLevel > WEREAD_FONT_SIZE_LEVEL_COUNT)) throw new Error('字号值无效')
   const current = await readWereadState(guest)
   if ('theme' in change && current.theme === change.theme) return current
-  if ('fontSizeLevel' in change && current.fontSizeLevel === change.fontSizeLevel) return current
   if ('theme' in change) await clickReaderButton(guest, '.readerControls button.white, .readerControls button.dark')
   else await setReaderFont(guest, change.fontSizeLevel)
   for (let attempt = 0; attempt < 50; attempt += 1) {
