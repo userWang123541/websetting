@@ -667,7 +667,7 @@ function applyZoom(factor: number = settings.webZoom): void {
  * - 顶行被切掉一半时 rect.top 是负数，这是有效结果：lineTop<0 表示要往回滚露出整行，
  *   不能再当成“没找到行”。
  * - 排除 fixed/sticky 悬浮 UI 与已知微信读书工具栏，避免把顶栏文字当正文。
- * - 测量不修改网页滚动样式；吸附位移由浏览器平滑完成。
+ * - 方向键和校正直接定位行边界，避免平滑滚动经过半行时被单行窗口裁切。
  */
 
 const LINE_SNAP_POLL_MS = 400
@@ -681,6 +681,7 @@ interface LineInfo {
   lineHeight: number
   linePitch: number
   cssPitch: number
+  arrowAt?: number
   source?: string
 }
 
@@ -689,16 +690,33 @@ interface LineInfo {
  * delta 非空时先滚动再测量。lineTop 是顶行顶边相对视口顶部的位置，负数表示顶行被切了一半。
  */
 const DOM_LINE_SCRIPT = `
-(function (delta, smooth) {
+(function (delta) {
   var vh = window.innerHeight || 0;
   var vw = window.innerWidth || 0;
   if (!vh) return null;
 
   var G = window.__webpageSettingSnap;
   if (!G) G = window.__webpageSettingSnap = {};
+  G.arrowEnabled = __ARROW_ENABLED__;
+  if (!G.arrowHandler) {
+    G.arrowHandler = function (event) {
+      if (!G.arrowEnabled || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (location.hostname !== 'weread.qq.com' || location.pathname.indexOf('/web/reader/') < 0) return;
+      var active = document.activeElement;
+      if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
+      if (!G.navigateLine || !G.navigateLine(event.key)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', G.arrowHandler, true);
+  }
   if (G.pageUrl !== location.href) {
     G.pageUrl = location.href;
     G.scroller = null;
+    G.pixelPitch = 0;
+    G.arrowAt = 0;
+    G.arrowSequence = (G.arrowSequence || 0) + 1;
   }
 
   // 真滚动容器：微信读书正文是 body/html 滚动；个别布局用内部容器。
@@ -745,11 +763,10 @@ const DOM_LINE_SCRIPT = `
   function scrollToY(top) {
     top = Math.max(0, top);
     if (isDocScroller(scroller)) {
-      try { window.scrollTo({ top: top, left: window.scrollX || 0, behavior: smooth ? 'smooth' : 'instant' }); }
+      try { window.scrollTo({ top: top, left: window.scrollX || 0, behavior: 'instant' }); }
       catch (e) { window.scrollTo(window.scrollX || 0, top); }
     } else {
-      if (smooth && scroller.scrollTo) scroller.scrollTo({ top: top, behavior: 'smooth' });
-      else scroller.scrollTop = top;
+      scroller.scrollTop = top;
     }
   }
 
@@ -842,7 +859,23 @@ const DOM_LINE_SCRIPT = `
     return false;
   }
 
-  var bestTop = Infinity, bestH = 0, bestNode = null, seen = 0;
+  function eachNearbyText(root, minY, maxY, visit) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: function (candidate) {
+        if (candidate.nodeType === 3) return NodeFilter.FILTER_ACCEPT;
+        var rect = candidate.getBoundingClientRect();
+        if (rect.bottom <= minY || rect.top >= maxY) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_SKIP;
+      }
+    });
+    var node, count = 0;
+    while ((node = walker.nextNode()) && count < 4000) {
+      count++;
+      visit(node);
+    }
+  }
+
+  var bestTop = Infinity, bestBottom = -Infinity, bestH = 0, bestNode = null;
   var tops = [];
 
   /** 收集文本节点的矩形 top；顶行被切时的负 top 也是有效结果。 */
@@ -866,7 +899,12 @@ const DOM_LINE_SCRIPT = `
       if (r.height < 6 || r.width < 2) continue;
       if (r.bottom <= 0.5 || r.top >= vh - 0.5) continue;
       // 顶行被切掉一半时 r.top 是负数——这是有效结果，交给调用方滚动对齐。
-      if (r.top < bestTop) { bestTop = r.top; bestH = r.height; bestNode = pe; }
+      if (r.top < bestTop - 0.75) { bestTop = r.top; bestBottom = r.bottom; bestH = r.height; bestNode = pe; }
+      else if (Math.abs(r.top - bestTop) <= 8) {
+        bestTop = Math.min(bestTop, r.top);
+        bestBottom = Math.max(bestBottom, r.bottom);
+        bestH = bestBottom - bestTop;
+      }
       if (tops.length < 4000) tops.push(r.top);
     }
   }
@@ -896,22 +934,10 @@ const DOM_LINE_SCRIPT = `
     }
   }
 
-  // 扫一个根的全部文本节点；父元素矩形先做快速剪枝。
+  // 跳过视口外的整段，长章节靠后的文字仍能被找到。
   function scanRoot(root) {
     if (!root) return;
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    var node;
-    while ((node = walker.nextNode())) {
-      seen++;
-      if (seen > 4000) break;
-      if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      var pe2 = node.parentElement;
-      if (!pe2) continue;
-      var pr2;
-      try { pr2 = pe2.getBoundingClientRect(); } catch (e) { continue; }
-      if (pr2.bottom <= 0.5 || pr2.top >= vh - 0.5) continue;
-      consider(node);
-    }
+    eachNearbyText(root, 0.5, vh - 0.5, consider);
   }
 
   // 无论 caret 是否命中都扫一遍正文根：caret 通常只命中一个单字节点，
@@ -962,13 +988,81 @@ const DOM_LINE_SCRIPT = `
       if (lineHeight >= 12 && lineHeight <= 400) cssLine = lineHeight;
     } catch (e) {}
   }
+  var bodyPitch = 0;
+  var paragraphs = document.querySelectorAll('.readerChapterContent p');
+  for (var pi = 0; pi < paragraphs.length && pi < 40; pi++) {
+    var paragraph = paragraphs[pi];
+    if (!paragraph.textContent || paragraph.textContent.trim().length < 20) continue;
+    var paragraphLine = parseFloat(window.getComputedStyle(paragraph).lineHeight);
+    if (paragraphLine >= 12 && paragraphLine <= 400) { bodyPitch = paragraphLine; break; }
+  }
   if (pitch && bestCount < 2 && cssLine && pitch > cssLine * 1.5) pitch = 0;
   // 单行视口看不到下一行时，沿正文祖先寻找实际行高，避免把 inline 字形高度当行距。
   if (!pitch) pitch = cssLine;
+  if (bodyPitch && (!pitch || Math.abs(pitch - bodyPitch) > bodyPitch * 0.2)) pitch = bodyPitch;
   if (!(pitch >= 6)) pitch = bestH || 20;
 
   // 下一行的 top：顶行被切掉大半时，滚到下一整行比往回滚更符合阅读方向。
   var nextTop = lineTops.length > 1 ? lineTops[1] : lineTop + pitch;
+  G.navigateLine = function (key) {
+    if (!scroller.isConnected || G.scroller !== scroller) return false;
+    var candidates = [];
+    for (var rootIndex = 0; rootIndex < roots.length; rootIndex++) {
+      eachNearbyText(roots[rootIndex], -vh, vh * 2, function (textNode) {
+        if (!textNode.nodeValue || !textNode.nodeValue.trim() || !visibleNode(textNode) || isUiNode(textNode)) return;
+        var range = document.createRange();
+        range.selectNodeContents(textNode);
+        var pieces = range.getClientRects();
+        for (var pieceIndex = 0; pieceIndex < pieces.length; pieceIndex++) {
+          var piece = pieces[pieceIndex];
+          if (piece.height < 6 || piece.width < 2 || piece.top < -vh || piece.top > vh * 2) continue;
+          candidates.push({ top: piece.top, bottom: piece.bottom, range: range, index: pieceIndex });
+        }
+      });
+    }
+    candidates.sort(function (a, b) { return a.top - b.top; });
+    var lines = [];
+    for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+      var candidate = candidates[candidateIndex];
+      var last = lines[lines.length - 1];
+      if (last && candidate.top - last.top <= 8) {
+        last.bottom = Math.max(last.bottom, candidate.bottom);
+      } else {
+        lines.push(candidate);
+      }
+    }
+    if (!lines.length) {
+      if (!(G.pixelPitch > 0)) return false;
+      var pixelStart = readY();
+      scrollToY(pixelStart + (key === 'ArrowDown' ? G.pixelPitch : -G.pixelPitch));
+      if (Math.abs(readY() - pixelStart) < 0.5) return false;
+      G.arrowSequence = (G.arrowSequence || 0) + 1;
+      G.arrowAt = Date.now();
+      return true;
+    }
+    var currentIndex = -1;
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      if (lines[lineIndex].top <= 1) currentIndex = lineIndex;
+      else break;
+    }
+    if (currentIndex < 0 && lines[0].top < Math.max(12, pitch * 0.5)) currentIndex = 0;
+    var targetIndex = currentIndex + (key === 'ArrowDown' ? 1 : -1);
+    if (targetIndex < 0 || targetIndex >= lines.length) return false;
+    var target = lines[targetIndex];
+    var startY = readY();
+    scrollToY(startY + target.top);
+    if (Math.abs(readY() - startY) < 0.5) return false;
+    var landedY = readY();
+    var sequence = G.arrowSequence = (G.arrowSequence || 0) + 1;
+    G.arrowAt = Date.now();
+    requestAnimationFrame(function () {
+      if (G.arrowSequence !== sequence || G.scroller !== scroller || Math.abs(readY() - landedY) > 1) return;
+      if (!target.range.startContainer.isConnected || !visibleNode(target.range.startContainer)) return;
+      var rect = target.range.getClientRects()[target.index];
+      if (rect && Math.abs(rect.top) > 0.75) scrollToY(readY() + rect.top);
+    });
+    return true;
+  };
 
   return {
     viewport: vh,
@@ -978,10 +1072,11 @@ const DOM_LINE_SCRIPT = `
     nextTop: nextTop,
     lineHeight: bestH,
     linePitch: pitch,
-    cssPitch: pitch,
+    cssPitch: bodyPitch || cssLine || 0,
+    arrowAt: G.arrowAt || 0,
     source: source
   };
-})(__DELTA__, __SMOOTH__)
+})(__DELTA__)
 `
 
 let lineSnapPoll: number | null = null
@@ -990,7 +1085,6 @@ let lineSnapBusy = false
 let lineSnapLastScrollY = Number.NaN
 /** 已贴齐的滚动位置：同一位置不再重复测量/滚动 */
 let lineSnapSettledY = Number.NaN
-let lineSnapMovingUntil = 0
 /** 截屏兜底的最小间隔：DOM 找不到行时不必每 400ms 截一次图 */
 let lineSnapPixelAt = 0
 
@@ -998,22 +1092,20 @@ function resetLineSnapState(): void {
   lineSnapLastScrollY = Number.NaN
   lineSnapSettledY = Number.NaN
   lineSnapBusy = false
-  lineSnapMovingUntil = 0
 }
 
 /** 读页面状态；delta 非空时先滚动再读。 */
 async function measureLine(
   el: WebviewElement,
-  delta: number | null,
-  smooth = false
+  delta: number | null
 ): Promise<LineInfo | null> {
   try {
     const code = DOM_LINE_SCRIPT
       .replace('__DELTA__', delta === null ? 'null' : delta.toFixed(2))
-      .replace('__SMOOTH__', String(smooth))
+      .replace('__ARROW_ENABLED__', String(settings.lineSnap && !settings.autoScroll))
     const out = (await el.executeJavaScript(code)) as LineInfo | null
     if (!out || !Number.isFinite(out.viewport) || out.viewport <= 0) return null
-    if (!Number.isFinite(out.cssPitch) || out.cssPitch <= 0) {
+    if (out.found && (!Number.isFinite(out.cssPitch) || out.cssPitch <= 0)) {
       out.cssPitch = out.lineHeight > 6 ? out.lineHeight : 20 // 兜底行距
       out.linePitch = out.cssPitch
     }
@@ -1026,7 +1118,7 @@ async function measureLine(
 
 let oneLineHeightDip = 0
 const visibleLineHeight = ref(0)
-const ONE_LINE_VERTICAL_PADDING = 3
+const ONE_LINE_VERTICAL_PADDING = 5
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1046,7 +1138,7 @@ async function fitOneLineWindow(): Promise<void> {
       return
     }
     const info = await measureLine(el, null)
-    const pixels = info && !info.found ? await measureLineByPixels(el, info.viewport) : null
+    const pixels = info && !info.found ? await measureLineByPixels(el, info.viewport, info.cssPitch) : null
     const pitch = info?.found ? info.linePitch || info.lineHeight : pixels?.linePitch || pixels?.lineHeight || 0
     if (!Number.isFinite(pitch) || pitch < 6 || pitch > 400) return
     // 顶行已贴齐视口顶部（runLineSnap 负责），可见高度 = 一个行距即可完整容纳该行；
@@ -1274,7 +1366,6 @@ function isLineAligned(state: LineInfo): boolean {
 async function runLineSnap(): Promise<void> {
   if (lineSnapBusy) return
   if (settings.autoScroll || !settings.lineSnap) return
-  if (Date.now() < lineSnapMovingUntil) return
   if (document.visibilityState !== 'visible') return
   const el = webview.value
   if (!el || typeof el.executeJavaScript !== 'function') return
@@ -1288,24 +1379,38 @@ async function runLineSnap(): Promise<void> {
     const state = await measureLine(el, null)
     if (!state) return
     // 用户正在滚：记下位置，等停稳（DOM / 截屏两条路共用）
-    if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5) {
+    if (Number.isFinite(lineSnapLastScrollY) && Math.abs(state.scrollY - lineSnapLastScrollY) > 0.5 && Date.now() - (state.arrowAt || 0) > 600) {
       lineSnapLastScrollY = state.scrollY
       lineSnapSettledY = Number.NaN
       return
     }
     lineSnapLastScrollY = state.scrollY
+    if (state.found) {
+      const visible = Math.max(
+        Math.ceil(state.lineHeight * settings.webZoom),
+        Math.floor(state.linePitch * settings.webZoom)
+      )
+      if (Math.abs(visible - visibleLineHeight.value) > 1) void fitOneLineWindow()
+    }
     // DOM 没找到可见文字行：微信读书 canvas 模式下正文画在 canvas 上，
     // DOM 文字层 display:none（getClientRects 全空）。
     if (!state.found || !Number.isFinite(state.lineTop)) {
       const now = Date.now()
-      if (now - lineSnapPixelAt < 600) return
+      if (now - lineSnapPixelAt < 600 && now - (state.arrowAt || 0) > 600) return
       lineSnapPixelAt = now
 
       // 当前视口能看到相邻行，直接从截图量行距；隐藏的 DOM 文字层行距不可靠。
-      const px = await measureLineByPixels(el, state.viewport)
+      const px = await measureLineByPixels(el, state.viewport, state.cssPitch)
       if (!px) {
 
         return
+      }
+      if (Number.isFinite(px.linePitch) && px.linePitch > 0) {
+        await el.executeJavaScript(`
+          if (window.__webpageSettingSnap) {
+            window.__webpageSettingSnap.pixelPitch = ${px.linePitch};
+          }
+        `)
       }
       if (Math.abs(px.delta) < 0.75) {
         lineSnapSettledY = state.scrollY
@@ -1317,8 +1422,7 @@ async function runLineSnap(): Promise<void> {
         ? px.linePitch + px.delta
         : px.delta
       const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
-      lineSnapMovingUntil = Date.now() + 450
-      await measureLine(el, delta, true)
+      await measureLine(el, delta)
       lineSnapLastScrollY = Number.NaN
       lineSnapSettledY = Number.NaN
 
@@ -1342,8 +1446,7 @@ async function runLineSnap(): Promise<void> {
       if (state.scrollY + target < 0.5) target = state.nextTop
     }
     const delta = Math.max(-state.viewport, Math.min(target, state.viewport))
-    lineSnapMovingUntil = Date.now() + 450
-    await measureLine(el, delta, true)
+    await measureLine(el, delta)
     lineSnapLastScrollY = Number.NaN
     lineSnapSettledY = Number.NaN
 
@@ -1375,6 +1478,10 @@ function stopLineSnapPolling(): void {
     window.clearTimeout(lineSnapTimer)
     lineSnapTimer = null
   }
+}
+
+function disableLineArrowKeys(): void {
+  void webview.value?.executeJavaScript('if (window.__webpageSettingSnap) window.__webpageSettingSnap.arrowEnabled = false').catch(() => {})
 }
 
 let autoScrollLineHeight = AUTO_SCROLL_FALLBACK_LINE
@@ -1781,6 +1888,7 @@ watch(
       window.setTimeout(() => void fitOneLineWindow(), 250)
     } else {
       stopLineSnapPolling()
+      disableLineArrowKeys()
     }
     syncWereadUi()
   }
@@ -1791,6 +1899,7 @@ watch(
   () => settings.autoScroll,
   (enabled) => {
     if (enabled) {
+      disableLineArrowKeys()
       autoScrollPaused = false
       startAutoScrollPolling()
       void startAutoScroll()
