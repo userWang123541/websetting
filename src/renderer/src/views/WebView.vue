@@ -1118,7 +1118,6 @@ async function measureLine(
 
 let oneLineHeightDip = 0
 const visibleLineHeight = ref(0)
-const ONE_LINE_VERTICAL_PADDING = 5
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1147,7 +1146,7 @@ async function fitOneLineWindow(): Promise<void> {
     const cssHeight = Math.max(pitch, Number.isFinite(ink) ? ink : 0)
     // Windows 可能将窗口抬高到 36 DIP。正文单独裁到行距，避免窗口底边露出下一行。
     visibleLineHeight.value = Math.max(Math.ceil(ink * settings.webZoom), Math.floor(pitch * settings.webZoom))
-    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2 + ONE_LINE_VERTICAL_PADDING * 2
+    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
     oneLineHeightDip = height
     window.api.debugLog(
       `[one-line] pitch=${pitch.toFixed(1)}css ink=${ink.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
@@ -2036,9 +2035,7 @@ onUnmounted(() => {
 
     <div class="win-body" :style="{
       opacity: settings.opacity,
-      maxHeight: settings.lineSnap && visibleLineHeight ? visibleLineHeight + ONE_LINE_VERTICAL_PADDING * 2 + 'px' : undefined,
-      paddingBlock: settings.lineSnap ? ONE_LINE_VERTICAL_PADDING + 'px' : undefined,
-      background: settings.lineSnap && !settings.textOnly ? 'var(--white)' : undefined,
+      maxHeight: settings.lineSnap && visibleLineHeight ? visibleLineHeight + 'px' : undefined,
       overflow: settings.lineSnap ? 'hidden' : undefined
     }">
       <webview
