@@ -24,7 +24,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <section class="quit-dialog" role="dialog" aria-modal="true" aria-labelledby="quit-title">
     <h1 id="quit-title">退出轻阅？</h1>
-    <p>退出后将关闭所有窗口并停止本地服务。</p>
+    <p>退出后将关闭所有窗口并停止程序。</p>
     <div class="actions">
       <button type="button" class="cancel" :disabled="busy" @click="choose('cancel')">取消</button>
       <button type="button" class="quit" :disabled="busy" @click="choose('quit')">退出</button>

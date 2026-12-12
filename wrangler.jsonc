@@ -1,0 +1,11 @@
+{
+  "name": "qingyue-license",
+  "main": "licensing/worker.mjs",
+  "compatibility_date": "2026-12-12",
+  "routes": [{ "pattern": "license.wereadwork.site", "custom_domain": true }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "qingyue-license",
+    "database_id": "f5e14cd4-8d6f-4b67-bbb4-e431cbb62c2a"
+  }]
+}

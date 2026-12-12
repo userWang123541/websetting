@@ -29,6 +29,9 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<void>
     const next = await window.api.setSettings(patch)
     // 只接受最新一次更新的完整结果（含主进程规范化，如空 webUrl 回退）
     if (seq === latestSeq) applySettings(next)
+  } catch (error) {
+    if (seq === latestSeq) applySettings(await window.api.getSettings())
+    flash(error instanceof Error ? error.message : '设置更新失败')
   } finally {
     pendingUpdates--
   }

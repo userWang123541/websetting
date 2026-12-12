@@ -6,16 +6,12 @@ import { closeWindow, hideWindow } from '../windowControl'
 import SettingGearIcon from '../components/SettingGearIcon.vue'
 import appIcon from '../assets/qingyue-icon.png'
 
-/** 首页：网址/搜索 + 微信读书入口 + 我的站点 + 最近阅读。此页与设置/我的共用同一个面板窗口。
- *  版式依据 docs/design/首页微信读书-方案C-极简工具.html。 */
 interface MySite {
   name: string
   url: string
 }
 const MY_SITES_KEY = 'webpage-setting-my-sites'
 const HISTORY_KEY = 'webpage-setting-history'
-/** 旧版把微信读书当预置站点存过；升级为独立模块后清掉该标记 */
-const LEGACY_DEFAULT_REMOVED_KEY = 'webpage-setting-default-site-removed'
 
 interface HistoryEntry {
   url: string
@@ -61,7 +57,6 @@ function loadMySites(): MySite[] {
       !isWereadUrl((item as MySite).url)
   )
   if (parsed.length !== sites.length) localStorage.setItem(MY_SITES_KEY, JSON.stringify(sites))
-  localStorage.removeItem(LEGACY_DEFAULT_REMOVED_KEY)
   return sites
 }
 const mySites = ref<MySite[]>(loadMySites())
@@ -326,7 +321,7 @@ function commitRename(): void {
 const wereadLoggedIn = ref(false)
 const wereadSettingsOpen = ref(false)
 const wereadReading = ref<WereadReadingPreferences>({
-  available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0
+  windowOpen: false, available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0
 })
 const wereadReadingLoading = ref(false)
 const wereadReadingBusy = ref(false)
@@ -335,18 +330,19 @@ let offWereadState: (() => void) | null = null
 let pendingFontSizeLevel: number | null = null
 let fontSizeCommitTimer: number | null = null
 let wereadReadingVersion = 0
+let wereadReadingPoll: number | null = null
 
-async function refreshWereadReading(): Promise<void> {
+async function refreshWereadReading(silent = false): Promise<void> {
   const version = wereadReadingVersion
-  wereadReadingLoading.value = true
+  if (!silent) wereadReadingLoading.value = true
   try {
     const result = await window.api.wereadReadingGet()
     if (version !== wereadReadingVersion) return
     wereadReading.value = pendingFontSizeLevel === null ? result : { ...result, fontSizeLevel: pendingFontSizeLevel }
-    wereadWindowOpen.value = result.available
+    wereadWindowOpen.value = result.windowOpen
   } catch {
     if (version !== wereadReadingVersion) return
-    wereadReading.value = { available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0 }
+    wereadReading.value = { windowOpen: false, available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0 }
     wereadWindowOpen.value = false
   } finally {
     wereadReadingLoading.value = false
@@ -355,7 +351,13 @@ async function refreshWereadReading(): Promise<void> {
 
 function toggleWereadSettings(): void {
   wereadSettingsOpen.value = !wereadSettingsOpen.value
-  if (wereadSettingsOpen.value) void refreshWereadReading()
+  if (wereadSettingsOpen.value) {
+    void refreshWereadReading()
+    wereadReadingPoll = window.setInterval(() => void refreshWereadReading(true), 2000)
+  } else if (wereadReadingPoll !== null) {
+    window.clearInterval(wereadReadingPoll)
+    wereadReadingPoll = null
+  }
 }
 
 async function setWereadReading(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<void> {
@@ -423,7 +425,7 @@ async function logoutWeread(): Promise<void> {
 /** 整行/名称：无论是否登录都直接进入阅读窗口；登录、退出走右侧独立按钮。 */
 function onEntryClick(): void {
   if (editingName.value) return
-  void openReader(WEREAD_URL)
+  void openReader(isWereadUrl(settings.webUrl) ? settings.webUrl : WEREAD_URL)
 }
 
 /* ── 登录弹窗：隐藏 webview 加载微信读书网页，点出登录框后直接取二维码图片显示 ── */
@@ -610,6 +612,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopPolling()
+  if (wereadReadingPoll !== null) window.clearInterval(wereadReadingPoll)
   if (undoTimer) clearTimeout(undoTimer)
   if (fontSizeCommitTimer !== null) clearTimeout(fontSizeCommitTimer)
   offWereadState?.()
@@ -701,7 +704,7 @@ onUnmounted(() => {
           <div class="wx-reading-settings-head">阅读外观</div>
           <p v-if="wereadReadingLoading" class="wx-reading-settings-hint">正在读取微信读书设置…</p>
           <div v-else-if="!wereadReading.available" class="wx-reading-settings-empty">
-            <p class="wx-reading-settings-hint">{{ wereadReading.error || '微信读书窗口尚未打开。' }}</p>
+            <p class="wx-reading-settings-hint">{{ wereadReading.error || (wereadWindowOpen ? '请在微信读书窗口中打开一本书。' : '微信读书窗口尚未打开。') }}</p>
             <button class="wx-open-inline" type="button" @click="onEntryClick">{{ wereadWindowOpen ? '进入阅读' : '打开窗口' }}</button>
           </div>
           <template v-else>

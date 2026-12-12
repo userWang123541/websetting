@@ -3,28 +3,23 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ResizeEdges from './components/ResizeEdges.vue'
 import SettingGearIcon from './components/SettingGearIcon.vue'
-import { auth } from './auth'
 
-type NavKey = 'home' | 'setting' | 'account'
+type NavKey = 'home' | 'setting'
 
 const route = useRoute()
 const router = useRouter()
 
-const active = computed<NavKey | 'web' | 'quit'>(() => {
+const active = computed<NavKey | 'web' | 'quit' | 'activate'>(() => {
+  if (route.path === '/activate') return 'activate'
   if (route.path === '/web') return 'web'
   if (route.path === '/quit') return 'quit'
-  if (route.path === '/account') return 'account'
   if (route.path === '/setting') return 'setting'
   return 'home'
 })
 
-// 未登录时只显示登录/注册页，不给任何进入主界面的底部入口；
-// 阅读窗口永远只显示网页 + 工具栏，不放底部导航。
-// compactWeb 只在 web 页才可能为 true，这里已排除 web，无需再判断。
-const showTabs = computed(() => auth.is_login && active.value !== 'web' && active.value !== 'quit')
+const showTabs = computed(() => active.value !== 'web' && active.value !== 'quit' && active.value !== 'activate')
 
 async function navigate(key: NavKey): Promise<void> {
-  if (!auth.is_login && key !== 'account') return
   if (key === active.value) return
   // 底部导航就在当前面板内，直接切路由，避免等待主进程回传路由事件
   await router.replace(`/${key}`)
@@ -33,7 +28,7 @@ async function navigate(key: NavKey): Promise<void> {
 let disposePanelRoute: (() => void) | null = null
 
 onMounted(() => {
-  // 托盘/快捷键/登录成功下发的面板路由：只在同一个面板窗口内切换
+  // 托盘和快捷键下发的面板路由在同一个窗口内切换。
   disposePanelRoute = window.api.onPanelRoute((path) => {
     if (router.currentRoute.value.path !== path) void router.replace(path)
   })
@@ -62,8 +57,7 @@ onUnmounted(() => {
       <button
         v-for="item in [
           { kind: 'home', label: '首页' },
-          { kind: 'setting', label: '设置' },
-          { kind: 'account', label: '我的' }
+          { kind: 'setting', label: '设置' }
         ]"
         :key="item.kind"
         class="tab"
@@ -76,13 +70,9 @@ onUnmounted(() => {
         <svg v-if="item.kind === 'home'" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" />
         </svg>
-        <SettingGearIcon v-else-if="item.kind === 'setting'" />
-        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="8" r="4" />
-          <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
-        </svg>
+        <SettingGearIcon v-else />
       </button>
     </nav>
-    <ResizeEdges v-if="active !== 'web' && active !== 'quit'" />
+    <ResizeEdges v-if="active !== 'web' && active !== 'quit' && active !== 'activate'" />
   </div>
 </template>

@@ -559,8 +559,21 @@ function onHandlePointerDown(event: PointerEvent): void {
   }
 }
 
+/** 强制结束把手拖动。松开事件可能丢失（窗口隐藏、失焦、指针捕获被系统取消），
+ *  dragState 一旦残留，之后不按键移动鼠标也会一直拖着窗口走——表现为
+ *  「没拖动窗口却自己跑」。凡是拖动可能被外力打断的地方都调用它。 */
+function endHandleDrag(): void {
+  dragState = null
+}
+
 function onHandlePointerMove(event: PointerEvent): void {
   if (!dragState || dragState.pointerId !== event.pointerId) return
+  // 松开事件丢失时的兜底：真实鼠标移动事件自带按键状态，没有左键按着
+  // 就说明这次拖动早已结束，立即停手，绝不继续挪窗口。
+  if ((event.buttons & 1) === 0) {
+    endHandleDrag()
+    return
+  }
   if (
     Math.abs(event.screenX - dragState.startX) > 10 ||
     Math.abs(event.screenY - dragState.startY) > 10
@@ -596,6 +609,12 @@ function onHandlePointerCancel(event: PointerEvent): void {
   // 取消时同样标记，避免误触发展开/收起
   if (dragState?.moved) suppressClick = true
   releaseHandle(event)
+}
+
+/** 指针捕获被系统收走（元素隐藏、焦点切换等）：此后松开事件不会再回到把手，
+ *  立刻结束拖动，避免 dragState 残留。 */
+function onHandleLostCapture(): void {
+  endHandleDrag()
 }
 
 function onHandleClick(): void {
@@ -1117,7 +1136,15 @@ async function measureLine(
 }
 
 let oneLineHeightDip = 0
+let oneLinePitchCss = 0
 const visibleLineHeight = ref(0)
+
+function prepareOneLineMeasurement(fontChanged = false): void {
+  oneLineHeightDip = 0
+  visibleLineHeight.value = 0
+  if (fontChanged) oneLinePitchCss = 0
+  void window.api.oneLineFit(200)
+}
 
 /**
  * 单行专注：把网页实测行距换算成窗口高度（DIP）回报主进程。
@@ -1132,26 +1159,35 @@ async function fitOneLineWindow(): Promise<void> {
     const url = el.getURL()
     if (url && /weread\.qq\.com/.test(url) && !/\/web\/reader\//.test(url)) {
       oneLineHeightDip = 0
+      oneLinePitchCss = 0
       visibleLineHeight.value = 0
       await window.api.oneLineFit(null)
       return
     }
     const info = await measureLine(el, null)
-    const pixels = info && !info.found ? await measureLineByPixels(el, info.viewport, info.cssPitch) : null
-    const pitch = info?.found ? info.linePitch || info.lineHeight : pixels?.linePitch || pixels?.lineHeight || 0
+    const pixels = info && !info.found ? await measureLineByPixels(el, info.viewport, oneLinePitchCss || info.cssPitch) : null
+    const measuredPitch = info?.found ? info.linePitch || info.lineHeight : pixels?.linePitch || pixels?.lineHeight || 0
+    const isWereadReader = /weread\.qq\.com\/web\/reader\//.test(url)
+    const pitch = isWereadReader && oneLinePitchCss > 0 ? oneLinePitchCss : measuredPitch
     if (!Number.isFinite(pitch) || pitch < 6 || pitch > 400) return
+    if (isWereadReader && oneLinePitchCss === 0) oneLinePitchCss = pitch
     // 顶行已贴齐视口顶部（runLineSnap 负责），可见高度 = 一个行距即可完整容纳该行；
     // 行距比字形高度还小时（负行距排版）至少露出完整字形。
     const ink = info?.found ? info.lineHeight : pixels?.lineHeight || 0
     const cssHeight = Math.max(pitch, Number.isFinite(ink) ? ink : 0)
+    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
+    // 窗口缩成一行后，截图只含残余字形；它不能再用于缩小已量出的完整行距。
+    if (oneLineHeightDip > 0 && height < oneLineHeightDip * 0.7) return
     // Windows 可能将窗口抬高到 36 DIP。正文单独裁到行距，避免窗口底边露出下一行。
     visibleLineHeight.value = Math.max(Math.ceil(ink * settings.webZoom), Math.floor(pitch * settings.webZoom))
-    const height = Math.ceil(cssHeight * Math.max(0.1, settings.webZoom)) + 2
     oneLineHeightDip = height
     window.api.debugLog(
       `[one-line] pitch=${pitch.toFixed(1)}css ink=${ink.toFixed(1)}css zoom=${settings.webZoom} -> ${height}dip src=${info?.source || '?'}`
     )
     await window.api.oneLineFit(height, toolbarVisible.value ? 34 : 0)
+    if (isWereadReader) {
+      await el.executeJavaScript(`if (window.__webpageSettingSnap) window.__webpageSettingSnap.pixelPitch = ${pitch}`)
+    }
   } catch {
     /* 页面尚未就绪时忽略，dom-ready 会重试 */
   }
@@ -1399,17 +1435,10 @@ async function runLineSnap(): Promise<void> {
       lineSnapPixelAt = now
 
       // 当前视口能看到相邻行，直接从截图量行距；隐藏的 DOM 文字层行距不可靠。
-      const px = await measureLineByPixels(el, state.viewport, state.cssPitch)
+      const px = await measureLineByPixels(el, state.viewport, oneLinePitchCss || state.cssPitch)
       if (!px) {
 
         return
-      }
-      if (Number.isFinite(px.linePitch) && px.linePitch > 0) {
-        await el.executeJavaScript(`
-          if (window.__webpageSettingSnap) {
-            window.__webpageSettingSnap.pixelPitch = ${px.linePitch};
-          }
-        `)
       }
       if (Math.abs(px.delta) < 0.75) {
         lineSnapSettledY = state.scrollY
@@ -1626,7 +1655,7 @@ function onNavigated(): void {
   void webview.value?.executeJavaScript('if (window.__webpageSettingSnap) window.__webpageSettingSnap.scroller = null').catch(() => {})
   scheduleLineSnap(300)
   if (settings.lineSnap) {
-    void fitOneLineWindow()
+    prepareOneLineMeasurement()
     domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 500))
     domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 1500))
   }
@@ -1710,6 +1739,8 @@ function onCommand(command: WindowCommand): void {
   if (command === 'toolbar') {
     toggleToolbar()
   } else if (command === 'boss') {
+    // 窗口即将隐藏，收不到后续的松开事件：先结束可能进行中的拖动
+    endHandleDrag()
     setToolbarVisible(false)
     beginCollapsedHandle()
     // 老板键隐藏时先停，唤出后再接着播放
@@ -1734,6 +1765,7 @@ function onCommand(command: WindowCommand): void {
     setToolbarVisible(true)
   } else if (command === 'refresh-line') {
     if (settings.lineSnap) {
+      prepareOneLineMeasurement(true)
       resetLineSnapState()
       scheduleLineSnap(100)
       domReadyTimers.push(window.setTimeout(() => void fitOneLineWindow(), 300))
@@ -1866,7 +1898,10 @@ watch(() => settings.webZoom, () => {
   applyZoom()
   resetLineSnapState()
   scheduleLineSnap(400)
-  if (settings.lineSnap) window.setTimeout(() => void fitOneLineWindow(), 350)
+  if (settings.lineSnap) {
+    prepareOneLineMeasurement(true)
+    window.setTimeout(() => void fitOneLineWindow(), 350)
+  }
 })
 
 watch(
@@ -1975,6 +2010,7 @@ onUnmounted(() => {
         @pointermove="onHandlePointerMove"
         @pointerup="onHandlePointerUp"
         @pointercancel="onHandlePointerCancel"
+        @lostpointercapture="onHandleLostCapture"
         @click="onHandleClick"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1992,6 +2028,7 @@ onUnmounted(() => {
         @pointermove="onHandlePointerMove"
         @pointerup="onHandlePointerUp"
         @pointercancel="onHandlePointerCancel"
+        @lostpointercapture="onHandleLostCapture"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M6 8h12M6 12h12M6 16h12" />

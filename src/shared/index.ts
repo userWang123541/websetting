@@ -1,7 +1,5 @@
-import { AUTH_IPC } from './auth'
-
-/** 窗口种类：web = 阅读窗口；account = 面板窗口（首页/设置/我的共用，内部切路由） */
-export type WindowKind = 'web' | 'account'
+/** 窗口种类：web = 阅读窗口；panel = 首页与设置共用的面板窗口。 */
+export type WindowKind = 'web' | 'panel'
 export type WindowCommand =
   | 'boss'
   | 'show'
@@ -11,8 +9,7 @@ export type WindowCommand =
   | 'one-line-off'
   | 'refresh-line'
   | 'refresh-weread-ui'
-/** 首页/设置/我的共用的同一个面板窗口里的路由 */
-export type PanelPath = '/home' | '/setting' | '/account'
+export type PanelPath = '/home' | '/setting' | '/activate'
 
 export interface WindowBounds {
   x: number
@@ -23,12 +20,15 @@ export interface WindowBounds {
   oneLineHeight?: number
 }
 
+export type WindowSize = Omit<WindowBounds, 'x' | 'y'>
+
 /** 微信读书登录态（由主进程按默认会话 Cookie 判定） */
 export interface WereadState {
   loggedIn: boolean
 }
 
 export interface WereadReadingPreferences {
+  windowOpen: boolean
   available: boolean
   error?: string
   theme: 'light' | 'dark' | null
@@ -65,12 +65,8 @@ export interface AppSettings {
   hideOnBlur: boolean
   /** 首页是否显示「最近」阅读历史记录 */
   showHistory: boolean
-  /** 本地用户服务端口；改地址后需重启应用 */
-  authPort: number
-  /** 是否随应用自动启动本地用户服务 */
-  authAutoStart: boolean
   settingsVersion: number
-  bounds: Partial<Record<WindowKind, WindowBounds>>
+  bounds: Partial<Record<WindowKind, WindowSize>>
 }
 
 /** Electron accelerator 用 Return 表示回车；设置里保留用户熟悉的 Enter。 */
@@ -104,14 +100,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   alwaysOnTop: true,
   hideOnBlur: true,
   showHistory: true,
-  authPort: 18921,
-  authAutoStart: true,
   // 当前配置版本的唯一事实来源；sanitize() 兼容旧版本号后总是改写为该值
   settingsVersion: 15,
   bounds: {}
 }
 
 export const IPC = {
+  licenseStatus: 'webpage-setting:license-status',
+  licenseActivate: 'webpage-setting:license-activate',
   settingsGet: 'webpage-setting:settings-get',
   settingsSet: 'webpage-setting:settings-set',
   settingsChanged: 'webpage-setting:settings-changed',
@@ -130,8 +126,5 @@ export const IPC = {
   wereadState: 'webpage-setting:weread-state',
   wereadLogout: 'webpage-setting:weread-logout',
   wereadReadingGet: 'webpage-setting:weread-reading-get',
-  wereadReadingSet: 'webpage-setting:weread-reading-set',
-  ...AUTH_IPC
+  wereadReadingSet: 'webpage-setting:weread-reading-set'
 } as const
-
-export type { AuthState, AuthResponse, AuthApiCall } from './auth'

@@ -3,7 +3,6 @@ import type { IpcRendererEvent } from 'electron'
 import { IPC } from '../shared'
 import type { WebpageSettingApi } from '../shared/api'
 import type { AppSettings, PanelPath, WereadReadingPreferences, WereadState, WindowCommand, WindowKind } from '../shared'
-import type { AuthApiCall, AuthResponse, AuthState } from '../shared/auth'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T): void => cb(payload)
@@ -12,6 +11,8 @@ function on<T>(channel: string, cb: (payload: T) => void): () => void {
 }
 
 const api: WebpageSettingApi = {
+  licenseStatus: () => ipcRenderer.invoke(IPC.licenseStatus),
+  licenseActivate: (code: string) => ipcRenderer.invoke(IPC.licenseActivate, code),
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   setSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke(IPC.settingsSet, patch),
   onSettingsChange: (cb) => on<AppSettings>(IPC.settingsChanged, cb),
@@ -34,13 +35,7 @@ const api: WebpageSettingApi = {
   wereadLogout: () => ipcRenderer.invoke(IPC.wereadLogout),
   wereadReadingGet: () => ipcRenderer.invoke(IPC.wereadReadingGet),
   wereadReadingSet: (change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }) =>
-    ipcRenderer.invoke(IPC.wereadReadingSet, change) as Promise<WereadReadingPreferences>,
-
-  authGetState: () => ipcRenderer.invoke(IPC.stateGet),
-  authApi: <T>(call: AuthApiCall) => ipcRenderer.invoke(IPC.api, call) as Promise<AuthResponse<T>>,
-  onAuthStateChange: (cb) => on<AuthState>(IPC.stateChanged, cb),
-  authOpenWeb: () => ipcRenderer.invoke(IPC.openWeb),
-  logout: () => ipcRenderer.invoke(IPC.logout)
+    ipcRenderer.invoke(IPC.wereadReadingSet, change) as Promise<WereadReadingPreferences>
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -2,7 +2,7 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from '../shared'
-import type { AppSettings } from '../shared'
+import type { AppSettings, WindowSize } from '../shared'
 
 type Listener = (next: AppSettings, prev: AppSettings) => void
 
@@ -31,13 +31,17 @@ function sanitize(raw: unknown): AppSettings {
     if (key in source && source[key] !== undefined) target[key] = source[key]
   }
 
-  if (!next.bounds || typeof next.bounds !== 'object') next.bounds = {}
-  // 早期版本有独立的 setting 窗口和手动行高字段，配置里残留的键直接丢弃
-  for (const key of Object.keys(next.bounds)) {
-    if (key !== 'web' && key !== 'account') Reflect.deleteProperty(next.bounds, key)
-  }
-  if (next.bounds.web && typeof next.bounds.web === 'object') {
-    Reflect.deleteProperty(next.bounds.web, 'oneLineHeightManual')
+  // 旧配置含窗口坐标；只迁移尺寸，避免重启后回到上次拖动的位置。
+  const oldBounds = source.bounds as Partial<Record<'web' | 'panel', WindowSize>> | undefined
+  next.bounds = {}
+  for (const kind of ['web', 'panel'] as const) {
+    const size = kind === 'panel' ? oldBounds?.panel : oldBounds?.web
+    if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) continue
+    next.bounds[kind] = {
+      width: size.width,
+      height: size.height,
+      ...(kind === 'web' && typeof size.oneLineHeight === 'number' ? { oneLineHeight: size.oneLineHeight } : {})
+    }
   }
   if (typeof next.webUrl !== 'string' || !next.webUrl.trim()) {
     next.webUrl = DEFAULT_SETTINGS.webUrl
@@ -52,7 +56,6 @@ function sanitize(raw: unknown): AppSettings {
     'autoScroll',
     'alwaysOnTop',
     'hideOnBlur',
-    'authAutoStart',
     'showHistory'
   ] as const) {
     if (typeof next[key] !== 'boolean') next[key] = DEFAULT_SETTINGS[key]
@@ -77,7 +80,6 @@ function sanitize(raw: unknown): AppSettings {
     100,
     DEFAULT_SETTINGS.textOnlyOpacity
   )
-  next.authPort = num(next.authPort, 1024, 65535, DEFAULT_SETTINGS.authPort)
   const version = Number(source.settingsVersion ?? 0)
   // v15：lineSnap 语义从「文字贴顶吸附」升级为「一行模式」总开关（压窗口+吸附一体）。
   // 旧配置里它是默认开启的贴顶吸附，直接沿会让老用户一启动就变成一行窗口，

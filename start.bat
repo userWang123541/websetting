@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\need-build.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; & '%~dp0scripts\need-build.ps1'"
 if errorlevel 1 (
   echo Building latest code...
   call npm run build
@@ -13,7 +13,7 @@ if errorlevel 1 (
   )
 )
 
-echo Starting Web Setting...
+echo Starting Qingyue...
 call npm start
 if errorlevel 1 (
   echo.

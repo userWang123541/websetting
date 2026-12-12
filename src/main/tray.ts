@@ -8,14 +8,13 @@ import {
   setTrayMenuOpen,
   showAll
 } from './windows'
-import { getAuthState } from './auth'
 
 let tray: Tray | null = null
 let contextMenu: Menu | null = null
 
 function openMainView(): void {
   hideAll()
-  openPanel(getAuthState().is_login ? '/home' : '/account')
+  openPanel('/home')
 }
 
 /**
@@ -26,7 +25,7 @@ function openMainView(): void {
  */
 function reopenApp(): void {
   const reader = getWindow('web')
-  if (getAuthState().is_login && reader && !reader.isDestroyed()) {
+  if (reader && !reader.isDestroyed()) {
     showAll()
     return
   }

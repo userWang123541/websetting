@@ -1,14 +1,15 @@
 import type { AppSettings, PanelPath, WereadReadingPreferences, WereadState, WindowCommand, WindowKind } from './index'
-import type { AuthApiCall, AuthResponse, AuthState } from './auth'
 
 export interface WebpageSettingApi {
+  licenseStatus(): Promise<boolean>
+  licenseActivate(code: string): Promise<void>
   getSettings(): Promise<AppSettings>
   setSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   onSettingsChange(cb: (settings: AppSettings) => void): () => void
   onCommand(cb: (command: WindowCommand) => void): () => void
 
   openWindow(kind: WindowKind): Promise<void>
-  /** 主进程切换面板窗口内的首页/设置/我的路由时通知渲染层 */
+  /** 主进程切换面板窗口内的首页/设置路由时通知渲染层 */
   onPanelRoute(cb: (path: PanelPath) => void): () => void
 
   windowControl(action: 'hide' | 'close'): Promise<void>
@@ -31,11 +32,4 @@ export interface WebpageSettingApi {
   wereadReadingGet(): Promise<WereadReadingPreferences>
   wereadReadingSet(change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }): Promise<WereadReadingPreferences>
 
-  // 账号 / 会员 / 支付
-  authGetState(): Promise<AuthState>
-  authApi<T = unknown>(call: AuthApiCall): Promise<AuthResponse<T>>
-  onAuthStateChange(cb: (state: AuthState) => void): () => void
-  /** 登录/注册成功后：面板切到首页 */
-  authOpenWeb(): Promise<void>
-  logout(): Promise<void>
 }

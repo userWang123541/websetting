@@ -2,6 +2,7 @@ import { app, session, webContents } from 'electron'
 import type { WebContents } from 'electron'
 import type { WereadReadingPreferences } from '../shared'
 import { getWindow } from './windows'
+import { getSettings } from './settings'
 
 /**
  * 微信读书登录态：不自己存账号，直接看默认会话里 weread 域的 Cookie。
@@ -10,7 +11,7 @@ import { getWindow } from './windows'
  */
 export const WEREAD_URL = 'https://weread.qq.com'
 const EMPTY_READING: WereadReadingPreferences = {
-  available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0
+  windowOpen: false, available: false, theme: null, fontSizeLevel: null, fontSizeLevelCount: 0
 }
 const WEREAD_FONT_SIZE_LEVEL_COUNT = 7
 
@@ -31,7 +32,7 @@ function readerGuest() {
 const READ_WEREAD_STATE_SCRIPT = `(() => {
   const level = document.body.className.match(/wr_reader_font_size_level_(\\d+)/);
   return {
-    available: document.body.classList.contains('wr_page_reader'),
+    available: document.body.classList.contains('wr_page_reader') || !!document.querySelector('.readerContent,.readerChapterContent,.readerControls'),
     theme: document.body.classList.contains('wr_whiteTheme') ? 'light' : 'dark',
     fontSizeLevel: level ? Number(level[1]) : null,
     fontSizeLevelCount: ${WEREAD_FONT_SIZE_LEVEL_COUNT}
@@ -39,17 +40,21 @@ const READ_WEREAD_STATE_SCRIPT = `(() => {
 })()`
 
 async function readWereadState(guest: WebContents): Promise<WereadReadingPreferences> {
-  return await guest.executeJavaScript(READ_WEREAD_STATE_SCRIPT) as WereadReadingPreferences
+  const state = await guest.executeJavaScript(READ_WEREAD_STATE_SCRIPT) as Omit<WereadReadingPreferences, 'windowOpen'>
+  return { ...state, windowOpen: true }
 }
 
 export async function wereadReadingGet(): Promise<WereadReadingPreferences> {
+  const reader = getWindow('web')
+  const windowOpen = !!reader && /weread\.qq\.com/.test(getSettings().webUrl)
   const guest = readerGuest()
-  if (!guest) return EMPTY_READING
+  if (!guest) return { ...EMPTY_READING, windowOpen }
   try {
     return await readWereadState(guest)
   } catch (error) {
     return {
       ...EMPTY_READING,
+      windowOpen,
       error: error instanceof Error ? error.message : '微信读书阅读设置读取失败'
     }
   }

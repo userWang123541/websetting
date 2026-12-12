@@ -37,6 +37,13 @@ function onDown(event: PointerEvent, edge: Edge): void {
 function onMove(event: PointerEvent): void {
   const edge = dragging.value
   if (!edge) return
+  // 松开事件丢失时的兜底：真实鼠标移动事件自带按键状态，没有左键按着
+  // 就说明这次缩放早已结束。否则窗口隐藏/失焦后状态残留，鼠标随便一动
+  // 窗口就跟着变形、位置乱跑（看起来像「窗口自己移动」）。
+  if ((event.buttons & 1) === 0) {
+    dragging.value = null
+    return
+  }
   const dx = event.screenX - lastX
   const dy = event.screenY - lastY
   if (!dx && !dy) return
@@ -55,6 +62,11 @@ function onUp(event: PointerEvent): void {
     /* ignore */
   }
 }
+
+/** 指针捕获被系统收走（元素隐藏、焦点切换等）：松开事件不会再回来，直接结束。 */
+function onLostCapture(): void {
+  dragging.value = null
+}
 </script>
 
 <template>
@@ -67,6 +79,7 @@ function onUp(event: PointerEvent): void {
     @pointermove="onMove"
     @pointerup="onUp"
     @pointercancel="onUp"
+    @lostpointercapture="onLostCapture"
   />
 </template>
 

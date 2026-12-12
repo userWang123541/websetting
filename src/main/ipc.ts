@@ -6,8 +6,20 @@ import { IPC } from '../shared'
 import type { AppSettings, WindowKind } from '../shared'
 import { wereadLoggedIn, wereadLogout, wereadReadingGet, wereadReadingSet } from './weread'
 import { sendCommand } from './windows'
+import { activate, ensureActivated, isActivated } from './license'
+import { registerAll } from './shortcuts'
+import { installMouseHook } from './mousehook'
+import { handleOutsideClick } from './windows'
 
-const WINDOW_KINDS = new Set<string>(['account', 'web'])
+const WINDOW_KINDS = new Set<string>(['panel', 'web'])
+let licenseControlsReady = false
+
+export function enableLicenseControls(): void {
+  if (licenseControlsReady || !isActivated()) return
+  registerAll()
+  installMouseHook(handleOutsideClick)
+  licenseControlsReady = true
+}
 
 /** fetchTitle 只抓取公网站点：拒绝本机/环回/内网/链路本地等地址（SSRF 防护）。 */
 function isBlockedHost(rawHost: string): boolean {
@@ -35,24 +47,45 @@ function isBlockedHost(rawHost: string): boolean {
 }
 
 export function registerIpc(): void {
+  const requireLicense = (): void => {
+    if (!isActivated()) throw new Error('请先输入兑换码激活轻阅')
+  }
+  ipcMain.handle(IPC.licenseStatus, async () => {
+    const active = await ensureActivated()
+    if (active) enableLicenseControls()
+    return active
+  })
+  ipcMain.handle(IPC.licenseActivate, async (_event, code: unknown) => {
+    if (typeof code !== 'string') throw new Error('请输入兑换码')
+    await activate(code)
+    enableLicenseControls()
+    openPanel('/home')
+  })
   ipcMain.handle(IPC.settingsGet, () => getSettings())
-  ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => setSettings(patch))
+  ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => {
+    requireLicense()
+    return setSettings(patch)
+  })
 
   // 微信读书登录态：读默认会话 Cookie；退出即清掉 weread 域全部 Cookie
-  ipcMain.handle(IPC.wereadStateGet, async () => ({ loggedIn: await wereadLoggedIn() }))
-  ipcMain.handle(IPC.wereadLogout, () => wereadLogout())
-  ipcMain.handle(IPC.wereadReadingGet, () => wereadReadingGet())
+  ipcMain.handle(IPC.wereadStateGet, async () => {
+    requireLicense()
+    return { loggedIn: await wereadLoggedIn() }
+  })
+  ipcMain.handle(IPC.wereadLogout, () => { requireLicense(); return wereadLogout() })
+  ipcMain.handle(IPC.wereadReadingGet, () => { requireLicense(); return wereadReadingGet() })
   ipcMain.handle(IPC.wereadReadingSet, async (_event, change: { theme: 'light' | 'dark' } | { fontSizeLevel: number }) => {
+    requireLicense()
     const result = await wereadReadingSet(change)
     if ('fontSizeLevel' in change) sendCommand('refresh-line')
     return result
   })
 
   ipcMain.handle(IPC.windowOpen, (_event, kind: unknown) => {
+    requireLicense()
     if (typeof kind !== 'string' || !WINDOW_KINDS.has(kind)) return
     const target = kind as WindowKind
-    // 首页/设置/我的都在同一个面板窗口里；只有阅读窗口是独立的
-    if (target === 'account') return openPanel('/account')
+    if (target === 'panel') return openPanel('/home')
     // 阅读窗口与首页面板可以同时存在；显示阅读窗口不能顺手关闭首页。
     return openWindow(target)
   })
@@ -112,6 +145,7 @@ export function registerIpc(): void {
 
   // 抓取网页标题："我的站点"添加弹窗里输入网址后自动带出站点名。
   ipcMain.handle(IPC.fetchTitle, async (_event, rawUrl: string) => {
+    requireLicense()
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : ''
     if (!/^https?:\/\//i.test(url)) return ''
     let parsed: URL
